@@ -1,0 +1,118 @@
+---
+# Standard Edition High Availability (SEHA): oracle_db_type: SEHA, loop variable odb (manage-db.yml)
+#
+# dbca creates the Single Instance database on the 1st node and registers it as type SINGLE
+# in the Clusterware (srvctl config database), but
+# - only the 1st node is a configured node => all nodes of the cluster (srvctl modify database -node)
+# - the password file is a local file => in ASM, otherwise it is missing after a relocation
+#   (SPFILE and datafiles are created in ASM by dbca)
+# - dbca writes the alias of local_listener (LISTENER_<SID>) into the tnsnames.ora of the 1st node only
+#   => the alias with the name of the node on all other nodes
+# The SCAN listener as remote_listener is set by dbca.
+- name: seha | Variables
+  ansible.builtin.set_fact:
+    _seha_db_unique_name: "{{ odb.oracle_db_unique_name | default(odb.oracle_db_name) }}"
+    _seha_sid: "{{ odb.oracle_db_instance_name | default(odb.oracle_db_name) }}"
+    _seha_nodes: "{{ groups[orasw_meta_cluster_hostgroup] | map('split', '.') | map('first') | list }}"
+
+- name: seha | Registration of the database in the Clusterware
+  when:
+    - orasw_meta_primary_node | bool
+    - not _oradb_manage_db_standby_skip | bool
+  become: true
+  become_user: "{{ oracle_user }}"
+  environment:
+    ORACLE_HOME: "{{ _oracle_home_db }}"
+    PATH: "{{ _oracle_home_db }}/bin:/usr/bin:/bin"
+  block:
+    - name: seha | srvctl config database
+      ansible.builtin.command:
+        argv: ["{{ _oracle_home_db }}/bin/srvctl", config, database, -db, "{{ _seha_db_unique_name }}"]
+      register: _seha_config
+      changed_when: false
+
+    - name: seha | Configuration of the Clusterware
+      ansible.builtin.set_fact:
+        _seha_type: "{{ _seha_config.stdout | regex_findall('(?m)^Type:[ \\t]*(.*)$') | first | default('') | trim }}"
+        _seha_cfg_nodes: >-
+          {{ (_seha_config.stdout | regex_findall('(?m)^Configured nodes:[ \\t]*(.*)$') | first | default(''))
+             | split(',') | map('trim') | reject('equalto', '') | sort | list }}
+        _seha_pwfile: "{{ _seha_config.stdout | regex_findall('(?m)^Password file:[ \\t]*(.*)$') | first | default('') | trim }}"
+        _seha_spfile: "{{ _seha_config.stdout | regex_findall('(?m)^Spfile:[ \\t]*(.*)$') | first | default('') | trim }}"
+
+    - name: seha | Assert database type SINGLE and SPFILE in ASM
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _seha_type | upper == 'SINGLE'
+          - _seha_spfile.startswith('+')
+        fail_msg: >-
+          {{ _seha_db_unique_name }} is not a SEHA database: type {{ _seha_type }} (SINGLE expected),
+          spfile {{ _seha_spfile }} (ASM expected)
+
+    # Management of the nodes: the database runs on one of the configured nodes
+    - name: seha | All nodes of the cluster as configured nodes
+      ansible.builtin.command:
+        argv:
+          - "{{ _oracle_home_db }}/bin/srvctl"
+          - modify
+          - database
+          - -db
+          - "{{ _seha_db_unique_name }}"
+          - -node
+          - "{{ _seha_nodes | join(',') }}"
+      changed_when: true
+      when: _seha_cfg_nodes != (_seha_nodes | sort)
+
+    - name: seha | Password file in ASM
+      when: _seha_pwfile | length == 0
+      vars:
+        _seha_dg: "{{ _seha_spfile | regex_findall('^\\+([^/]+)/') | first }}"
+        _seha_pwfile_asm: "+{{ _seha_dg }}/{{ _seha_db_unique_name }}/orapw{{ _seha_db_unique_name }}"
+      block:
+        - name: seha | Local password file
+          ansible.builtin.stat:
+            path: "{{ _oracle_home_db }}/dbs/orapw{{ _seha_sid }}"
+          register: _seha_local_pwfile
+
+        - name: seha | Assert local password file
+          ansible.builtin.assert:
+            quiet: true
+            that: _seha_local_pwfile.stat.exists
+            fail_msg: "{{ _oracle_home_db }}/dbs/orapw{{ _seha_sid }} does not exist, no password file for {{ _seha_db_unique_name }}"
+
+        - name: seha | Copy password file into ASM
+          ansible.builtin.command:
+            argv:
+              - "{{ _oracle_home_db }}/bin/orapwd"
+              - "file={{ _seha_pwfile_asm }}"
+              - "dbuniquename={{ _seha_db_unique_name }}"
+              - "input_file={{ _oracle_home_db }}/dbs/orapw{{ _seha_sid }}"
+          changed_when: true
+
+        - name: seha | Password file in the Clusterware
+          ansible.builtin.command:
+            argv:
+              - "{{ _oracle_home_db }}/bin/srvctl"
+              - modify
+              - database
+              - -db
+              - "{{ _seha_db_unique_name }}"
+              - -pwfile
+              - "{{ _seha_pwfile_asm }}"
+          changed_when: true
+
+# local_listener of the database: LISTENER_<SID> (dbca), the alias must exist on every node
+# with the address of the node => the database registers at the node listener after the relocation
+- name: seha | Alias of local_listener on the other nodes
+  ansible.builtin.blockinfile:
+    path: "{{ _oracle_home_db }}/network/admin/tnsnames.ora"
+    create: true
+    owner: "{{ oracle_user }}"
+    group: "{{ oracle_group }}"
+    mode: "0644"
+    marker: "# {mark} ANSIBLE MANAGED local_listener of {{ _seha_db_unique_name }}"
+    block: |
+      LISTENER_{{ _seha_sid }} =
+        (ADDRESS = (PROTOCOL = TCP)(HOST = {{ ansible_facts['hostname'] }})(PORT = {{ odb.listener_port | default(1521) }}))
+  when: not orasw_meta_primary_node | bool

@@ -205,6 +205,17 @@
       when:
         - not _odb_loop_helper.oradb_facts_ignore_unreachable | default(false) | bool
 
+# Standard Edition High Availability: nodes, password file in ASM, alias of local_listener
+- name: manage_db | SEHA
+  ansible.builtin.include_tasks: seha.yml
+  when:
+    - odb.state == 'present'
+    - odb.oracle_db_type | upper == 'SEHA'
+  tags:
+    - create_db
+    - dbca
+    - manage_db
+
 - name: manage_db | Customize oratab for autostart
   ansible.builtin.lineinfile:
     dest: /etc/oratab

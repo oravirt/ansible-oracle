@@ -1,3 +1,5 @@
+{# SEHA (Standard Edition High Availability): Single Instance database created on the 1st node, registered as SINGLE in the Clusterware, the nodes are set by tasks/seha.yml #}
+{% set _dbca_db_type = 'SI' if dbh.oracle_db_type | upper == 'SEHA' else dbh.oracle_db_type %}
 ##############################################################################
 ##                                                                          ##
 ##                            DBCA response file                            ##
@@ -49,7 +51,7 @@ sid={{ dbh.oracle_db_instance_name | default(dbh.oracle_db_name) }}
 # Default value : SI
 # Mandatory     : No
 #-----------------------------------------------------------------------------
-databaseConfigType={{ dbh.oracle_db_type }}
+databaseConfigType={{ _dbca_db_type }}
 
 #-----------------------------------------------------------------------------
 # Name          : RACOneNodeServiceName
@@ -60,7 +62,7 @@ databaseConfigType={{ dbh.oracle_db_type }}
 # Default value : None
 # Mandatory     : No [required in case DATABASECONFTYPE is set to RACONENODE ]
 #-----------------------------------------------------------------------------
-{% if dbh.oracle_db_type|upper == 'RACONENODE' %}
+{% if _dbca_db_type|upper == 'RACONENODE' %}
 RACOneNodeServiceName={{ dbh.service_name }}
 {% else %}
 #RACOneNodeServiceName =
@@ -217,9 +219,9 @@ pdbAdminPassword={{default_dbpass }}
 # Default value : None
 # Mandatory     : No (Yes for RAC database-centric database )
 #-----------------------------------------------------------------------------
-{% if _oraswgi_meta_configure_cluster and dbh.oracle_db_type|upper != "SI" and dbh.oracle_db_type|upper != "SIFO"  and oracle_gi_cluster_type |upper == 'FLEX' %}
+{% if _oraswgi_meta_configure_cluster and _dbca_db_type|upper != "SI" and _dbca_db_type|upper != "SIFO"  and oracle_gi_cluster_type |upper == 'FLEX' %}
 nodelist={% for host in groups[hostgroup_hub] -%} {{host.split('.')[0]}} {%- if not loop.last -%} , {%- endif -%} {%- endfor %}
-{% elif _oraswgi_meta_configure_cluster and dbh.oracle_db_type|upper != "SI" and dbh.oracle_db_type|upper != "SIFO"  and oracle_gi_cluster_type |upper != 'FLEX' %}
+{% elif _oraswgi_meta_configure_cluster and _dbca_db_type|upper != "SI" and _dbca_db_type|upper != "SIFO"  and oracle_gi_cluster_type |upper != 'FLEX' %}
 nodelist={% for host in groups[orasw_meta_cluster_hostgroup] -%} {{host.split('.')[0]}} {%- if not loop.last -%} , {%- endif -%} {%- endfor %}
 {% else %}
 #nodelist=

@@ -114,9 +114,11 @@ _local_oracle_sw_absolute_image_db: >-
         | list)[0]['filesource']
       ) }}
 # ORACLE_HOME without database (e.g. dedicated listener home or before a home switch) => SI
+# SEHA (Standard Edition High Availability): Single Instance home with local binaries, installed
+# on every node of the cluster separately (no clusterNodes) => like SI
 _oraswdb_install_home_type: >-
   {{ (oracle_databases | default([]))
       | selectattr('home','equalto',dbh.home)
       | selectattr('state','equalto','present')
       | map(attribute='oracle_db_type',default='SI')
-      | unique | first | default('SI') }}
+      | unique | first | default('SI') | replace('SEHA', 'SI') }}

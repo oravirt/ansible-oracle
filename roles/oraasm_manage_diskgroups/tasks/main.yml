@@ -4,7 +4,8 @@
     un: sys
     pw: "{{ sysasmpassword }}"
     sn: +ASM
-    host: "{{ oracle_hostname }}"
+    # ASM is a resource of the local node (not registered at the SCAN listener)
+    host: "{{ oraasm_manage_diskgroups_hostname | default(oracle_hostname) }}"
     oh: "{{ oracle_home_gi }}"
     name: "{{ ad_loop.diskgroup }}"
     disks: "{{ _oraasm_manage_diskgroups_asmdevice_list | from_json }}"
