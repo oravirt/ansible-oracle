@@ -1,13 +1,17 @@
 ---
 # Grid Infrastructure + RAC database on 2 containers need a lot of memory
-# (at least 12 GB usable, MOLECULE_RAC_MIN_FREE_MB=<MB>), see tasks/memory_check.yml
+# (at least 12 GB usable, MOLECULE_RAC_MIN_FREE_MB=<MB>), see ../shared_config/tasks/cluster/memory_check.yml
 - name: Check free memory on the docker host
   hosts: localhost
   gather_facts: false
   become: false
+  vars:
+    molecule_cluster_group: rac
+    molecule_cluster_min_free_mb: 12288
+    molecule_cluster_min_free_env: MOLECULE_RAC_MIN_FREE_MB
   tasks:
     - name: Check free memory
-      ansible.builtin.include_tasks: tasks/memory_check.yml
+      ansible.builtin.include_tasks: ../shared_config/tasks/cluster/memory_check.yml
 
 - name: Converge
   hosts: all
@@ -58,21 +62,21 @@
       ansible.builtin.assert:
         quiet: true
         that:
-          - hostvars[inventory_hostname]['ansible_' + oracle_gi_nic_pub].ipv4.network == '10.89.20.0'
-          - hostvars[inventory_hostname]['ansible_' + oracle_gi_nic_priv].ipv4.network == '10.89.21.0'
+          - hostvars[inventory_hostname]['ansible_' + oracle_gi_nic_pub].ipv4.network == molecule_net_pub
+          - hostvars[inventory_hostname]['ansible_' + oracle_gi_nic_priv].ipv4.network == molecule_net_priv
         fail_msg: >-
-          {{ oracle_gi_nic_pub }} must be in 10.89.20.0/24 (molecule-rac-pub),
-          {{ oracle_gi_nic_priv }} in 10.89.21.0/24 (molecule-rac-priv)
+          {{ oracle_gi_nic_pub }} must be in {{ molecule_net_pub }}/24 (molecule-rac-pub),
+          {{ oracle_gi_nic_priv }} in {{ molecule_net_priv }}/24 (molecule-rac-priv)
 
-    # docker adds the private IP of the hostname to /etc/hosts, see tasks/etc_hosts.yml
+    # docker adds the private IP of the hostname to /etc/hosts, see ../shared_config/tasks/cluster/etc_hosts.yml
     - name: Remove private IP of hostname from /etc/hosts
-      ansible.builtin.include_tasks: tasks/etc_hosts.yml
+      ansible.builtin.include_tasks: ../shared_config/tasks/cluster/etc_hosts.yml
 
 - name: Converge os
   ansible.builtin.import_playbook: opitzconsulting.ansible_oracle.os
 
 # Shared storage for ASM: loop devices on sparse files in the docker volume molecule-rac-asm,
-# see tasks/asm_loop_devices.yml (also used by start.yml after a restart of WSL/docker)
+# see ../shared_config/tasks/cluster/asm_loop_devices.yml (also used by start.yml after a restart of WSL/docker)
 - name: Shared ASM disks with loop devices
   hosts: rac
   gather_facts: false
@@ -80,7 +84,7 @@
   any_errors_fatal: true
   tasks:
     - name: Shared ASM disks with loop devices
-      ansible.builtin.include_tasks: tasks/asm_loop_devices.yml
+      ansible.builtin.include_tasks: ../shared_config/tasks/cluster/asm_loop_devices.yml
 
 - name: Prepare container for Grid Infrastructure
   hosts: rac
@@ -88,45 +92,9 @@
   become: true
   any_errors_fatal: true
   tasks:
-    # init.ohasd refuses to start in Docker with cgroupv2:
-    #   'cgroupv2 not supported for Docker containers' + exit 1
-    # root.sh copies init.ohasd and starts oracle-ohasd.service
-    # - 19c:   /etc/init.d/init.ohasd
-    # - 26ai:  /etc/oracle/scls_scr/<hostname>/<user>/init.ohasd
-    #          (<user> depends on Oracle Restart/Cluster and grid user => all files are patched)
-    # => remove the exit before each start of the service
-    - name: Create script for patching init.ohasd
-      ansible.builtin.copy:
-        dest: /usr/local/sbin/molecule-patch-init-ohasd.sh
-        owner: root
-        group: root
-        mode: "0755"
-        content: |
-          #!/bin/bash
-          # molecule: init.ohasd for Docker with cgroupv2
-          for f in /etc/init.d/init.ohasd /etc/oracle/scls_scr/*/*/init.ohasd; do
-            [ -f "${f}" ] || continue
-            sed -i -e '/cgroupv2 not supported for Docker containers/{n;s/exit 1/CPU_TASKS=""/}' "${f}"
-          done
-          exit 0
-
-    - name: Create directory for oracle-ohasd.service drop-in
-      ansible.builtin.file:
-        path: /etc/systemd/system/oracle-ohasd.service.d
-        state: directory
-        owner: root
-        group: root
-        mode: "0755"
-
+    # init.ohasd refuses to start in Docker with cgroupv2, see tasks/cluster/ohasd_docker.yml
     - name: Patch init.ohasd for Docker with cgroupv2
-      ansible.builtin.copy:
-        dest: /etc/systemd/system/oracle-ohasd.service.d/99-molecule-docker.conf
-        owner: root
-        group: root
-        mode: "0644"
-        content: |
-          [Service]
-          ExecStartPre=-/usr/local/sbin/molecule-patch-init-ohasd.sh
+      ansible.builtin.include_tasks: ../shared_config/tasks/cluster/ohasd_docker.yml
 
 # installation media and patches are unpacked directly from /vagrant
 # gridSetup.sh with ConfigTools: root.sh on the 1st node creates the diskgroup
