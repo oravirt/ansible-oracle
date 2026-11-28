@@ -1,0 +1,41 @@
+---
+# init.ohasd refuses to start in Docker with cgroupv2:
+#   'cgroupv2 not supported for Docker containers' + exit 1
+# root.sh copies init.ohasd and starts oracle-ohasd.service
+# - 19c:   /etc/init.d/init.ohasd
+# - 26ai:  /etc/oracle/scls_scr/<hostname>/<user>/init.ohasd
+#          (<user> depends on Oracle Restart/Cluster and grid user => all files are patched)
+# => remove the exit before each start of the service
+# hosts: cluster nodes, become: true. Used by converge.yml of rac and seha.
+- name: ohasd_docker | Create script for patching init.ohasd
+  ansible.builtin.copy:
+    dest: /usr/local/sbin/molecule-patch-init-ohasd.sh
+    owner: root
+    group: root
+    mode: "0755"
+    content: |
+      #!/bin/bash
+      # molecule: init.ohasd for Docker with cgroupv2
+      for f in /etc/init.d/init.ohasd /etc/oracle/scls_scr/*/*/init.ohasd; do
+        [ -f "${f}" ] || continue
+        sed -i -e '/cgroupv2 not supported for Docker containers/{n;s/exit 1/CPU_TASKS=""/}' "${f}"
+      done
+      exit 0
+
+- name: ohasd_docker | Create directory for oracle-ohasd.service drop-in
+  ansible.builtin.file:
+    path: /etc/systemd/system/oracle-ohasd.service.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: ohasd_docker | Patch init.ohasd for Docker with cgroupv2
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/oracle-ohasd.service.d/99-molecule-docker.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      [Service]
+      ExecStartPre=-/usr/local/sbin/molecule-patch-init-ohasd.sh

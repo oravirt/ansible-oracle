@@ -3,7 +3,7 @@
 # (the containers have no restart policy and stay stopped).
 #
 # Usage (from extensions/): tools/start.sh <scenario>
-#   e.g. tools/start.sh rac      (task start S=rac)
+#   e.g. tools/start.sh rac      (task start S=rac, S=seha)
 #
 # 1. starts the stopped containers of the scenario (molecule state: created)
 # 2. runs molecule/<scenario>/start.yml, if it exists, with the inventory of molecule

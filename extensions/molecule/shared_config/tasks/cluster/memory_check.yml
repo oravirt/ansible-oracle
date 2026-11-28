@@ -1,10 +1,13 @@
 ---
-# Grid Infrastructure + RAC database on 2 containers need a lot of memory (localhost).
-# At least molecule_rac_min_free_mb (default 12 GB) must be usable:
+# Grid Infrastructure on 2 containers (+ database) need a lot of memory (localhost).
+# At least molecule_cluster_min_free_mb must be usable:
 #   MemAvailable of the docker host + memory used by running containers of this scenario
 #   (a converge/start of existing containers reuses their memory)
-# Override: MOLECULE_RAC_MIN_FREE_MB=<MB>
-# Used by converge.yml and start.yml.
+# Variables (vars of the play):
+#   molecule_cluster_group:        inventory group of the cluster nodes (rac, seha)
+#   molecule_cluster_min_free_mb:  default of the minimum in MB
+#   molecule_cluster_min_free_env: name of the environment variable to override the minimum
+# Used by converge.yml and start.yml of the cluster scenarios.
 - name: memory_check | MemAvailable of the docker host
   ansible.builtin.command:
     argv: [awk, '/^MemAvailable:/ {print int($2 / 1024)}', /proc/meminfo]
@@ -29,25 +32,25 @@
               s+=n*f} END {print int(s)}'
     executable: /bin/bash
   vars:
-    _running: "{{ _docker_ps.stdout_lines | intersect(groups['rac']) }}"
+    _running: "{{ _docker_ps.stdout_lines | intersect(groups[molecule_cluster_group]) }}"
   register: _mem_containers
   changed_when: false
   when: _running | length > 0
 
-- name: memory_check | Assert free memory for Grid Infrastructure and RAC
+- name: memory_check | Assert free memory for Grid Infrastructure
   ansible.builtin.assert:
     quiet: true
     that:
       - _usable_mb | int >= _min_mb | int
     success_msg: >-
       {{ _usable_mb }} MB usable (MemAvailable {{ _mem_available.stdout }} MB
-      + {{ _containers_mb }} MB of running containers {{ groups['rac'] | join(', ') }})
+      + {{ _containers_mb }} MB of running containers {{ groups[molecule_cluster_group] | join(', ') }})
     fail_msg: >-
-      Not enough memory for the scenario rac: {{ _usable_mb }} MB usable
+      Not enough memory for the scenario {{ molecule_cluster_group }}: {{ _usable_mb }} MB usable
       (MemAvailable {{ _mem_available.stdout }} MB + {{ _containers_mb }} MB of running containers
-      {{ groups['rac'] | join(', ') }}), {{ _min_mb }} MB needed.
-      Stop other scenarios or set MOLECULE_RAC_MIN_FREE_MB.
+      {{ groups[molecule_cluster_group] | join(', ') }}), {{ _min_mb }} MB needed.
+      Stop other scenarios or set {{ molecule_cluster_min_free_env }}.
   vars:
-    _min_mb: "{{ lookup('ansible.builtin.env', 'MOLECULE_RAC_MIN_FREE_MB') | default(12288, true) | int }}"
+    _min_mb: "{{ lookup('ansible.builtin.env', molecule_cluster_min_free_env) | default(molecule_cluster_min_free_mb, true) | int }}"
     _containers_mb: "{{ _mem_containers.stdout | default(0, true) | int }}"
     _usable_mb: "{{ _mem_available.stdout | int + _containers_mb | int }}"
