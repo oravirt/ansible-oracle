@@ -1,0 +1,129 @@
+---
+# Side-Effect of the scenario seha (SEHA database on Grid Infrastructure 26ai)
+# - Relocation: srvctl relocate database to the other node and back
+# - Failover: the container of the node with the running instance is killed (docker kill, like the
+#   failure of a node), the Clusterware starts the database on the other node. Afterwards the
+#   container is started again and the cluster is started (start.yml), the database stays on the
+#   other node.
+# Every step checks: the instance runs on exactly one node, all PDBs are open (SAVE STATE).
+# The plays run on localhost, the commands are delegated to the nodes (the container of a node is killed).
+- name: Side-Effect - Relocation of the SEHA database
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Check the state of the database before the test
+      ansible.builtin.include_tasks: tasks/seha_state.yml
+      vars:
+        _seha_via: "{{ _seha_first }}"
+
+    - name: Nodes of the test
+      ansible.builtin.set_fact:
+        _seha_origin: "{{ _seha_active }}"
+        _seha_other: "{{ groups['seha'] | difference([_seha_active]) | first }}"
+
+    - name: Relocate the database to the other node
+      ansible.builtin.command:
+        argv:
+          - "{{ _seha_db_home }}/bin/srvctl"
+          - relocate
+          - database
+          - -db
+          - "{{ _seha_db_unique }}"
+          - -node
+          - "{{ _seha_other }}"
+      environment:
+        ORACLE_HOME: "{{ _seha_db_home }}"
+      become: true
+      become_user: oracle
+      delegate_to: "{{ _seha_origin }}"
+      changed_when: true
+
+    - name: Check the database on the other node
+      ansible.builtin.include_tasks: tasks/seha_state.yml
+      vars:
+        _seha_via: "{{ _seha_other }}"
+        _seha_expect: "{{ _seha_other }}"
+        _seha_retries: 12
+
+    - name: Relocate the database back
+      ansible.builtin.command:
+        argv:
+          - "{{ _seha_db_home }}/bin/srvctl"
+          - relocate
+          - database
+          - -db
+          - "{{ _seha_db_unique }}"
+          - -node
+          - "{{ _seha_origin }}"
+      environment:
+        ORACLE_HOME: "{{ _seha_db_home }}"
+      become: true
+      become_user: oracle
+      delegate_to: "{{ _seha_other }}"
+      changed_when: true
+
+    - name: Check the database on the original node
+      ansible.builtin.include_tasks: tasks/seha_state.yml
+      vars:
+        _seha_via: "{{ _seha_origin }}"
+        _seha_expect: "{{ _seha_origin }}"
+        _seha_retries: 12
+
+- name: Side-Effect - Failover of the SEHA database
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Node with the running instance
+      ansible.builtin.include_tasks: tasks/seha_state.yml
+      vars:
+        _seha_via: "{{ _seha_first }}"
+
+    - name: Nodes of the failover test
+      ansible.builtin.set_fact:
+        _seha_failed: "{{ _seha_active }}"
+        _seha_survivor: "{{ groups['seha'] | difference([_seha_active]) | first }}"
+
+    - name: Failure of the node with the instance (docker kill of the container)
+      ansible.builtin.command:
+        argv: [docker, kill, "{{ _seha_failed }}"]
+      changed_when: true
+
+    # Eviction of the node by CSS (misscount), then the Clusterware starts the database on the other node
+    - name: Failover to the other node
+      ansible.builtin.include_tasks: tasks/seha_state.yml
+      vars:
+        _seha_via: "{{ _seha_survivor }}"
+        _seha_expect: "{{ _seha_survivor }}"
+        _seha_retries: 90
+
+    - name: Start of the container of the failed node
+      ansible.builtin.command:
+        argv: [docker, start, "{{ _seha_failed }}"]
+      changed_when: true
+
+# the failed node joins the cluster again (loop devices, /etc/hosts, Clusterware stack)
+- name: Side-Effect - Start of the failed node
+  ansible.builtin.import_playbook: ../shared_config/playbooks/cluster_start.yml
+  vars:
+    molecule_cluster_group: seha
+    molecule_cluster_min_free_mb: 8192
+    molecule_cluster_min_free_env: MOLECULE_SEHA_MIN_FREE_MB
+
+- name: Side-Effect - State after the failover
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: The database runs on the other node, all nodes are online
+      ansible.builtin.include_tasks: tasks/seha_state.yml
+      vars:
+        _seha_via: "{{ _seha_survivor }}"
+        _seha_expect: "{{ _seha_survivor }}"

@@ -1,0 +1,117 @@
+---
+# Grid Infrastructure on 2 containers needs a lot of memory
+# (at least 8 GB usable, MOLECULE_SEHA_MIN_FREE_MB=<MB>), see ../shared_config/tasks/cluster/memory_check.yml
+- name: Check free memory on the docker host
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars:
+    molecule_cluster_group: seha
+    molecule_cluster_min_free_mb: 8192
+    molecule_cluster_min_free_env: MOLECULE_SEHA_MIN_FREE_MB
+  tasks:
+    - name: Check free memory
+      ansible.builtin.include_tasks: ../shared_config/tasks/cluster/memory_check.yml
+
+- name: Converge
+  hosts: all
+  gather_facts: true
+  any_errors_fatal: true
+  tasks:
+
+    # install missing cron on rhel9 container
+    - name: Install cron on RHEL/OL9
+      ansible.builtin.package:
+        name: cronie
+      when:
+        - ansible_os_family == 'RedHat'
+        - ansible_distribution_major_version | int == 9
+
+    # the container image is based on an older OL9 release.
+    # Installing packages pulls a newer openssl-libs and the old ssh-keygen
+    # fails with 'OpenSSL version mismatch' => update openssh first
+    - name: Update openssh on RHEL/OL9
+      ansible.builtin.package:
+        name:
+          - openssh
+          - openssh-clients
+          - openssh-server
+        state: latest  # noqa package-latest
+      when:
+        - ansible_os_family == 'RedHat'
+        - ansible_distribution_major_version | int == 9
+
+    # gridSetup.sh copies the ORACLE_HOME with ssh to the other nodes
+    # orahost_ssh (playbook os) reads the host keys with ssh-keyscan
+    - name: Start sshd
+      ansible.builtin.systemd_service:
+        name: sshd
+        state: started
+        enabled: true
+
+    # systemd-user-sessions is not started in the container => /run/nologin exists
+    # => pam_nologin denies ssh logins of all users except root (PRVF-4098 in gridSetup.sh)
+    - name: Start systemd-user-sessions (removes /run/nologin)
+      ansible.builtin.systemd_service:
+        name: systemd-user-sessions
+        state: started
+
+    # The interfaces depend on the order of the networks in molecule.yml
+    # => oracle_gi_nic_pub/oracle_gi_nic_priv must be the same on all nodes
+    - name: Assert public and private network interfaces
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - hostvars[inventory_hostname]['ansible_' + oracle_gi_nic_pub].ipv4.network == molecule_net_pub
+          - hostvars[inventory_hostname]['ansible_' + oracle_gi_nic_priv].ipv4.network == molecule_net_priv
+        fail_msg: >-
+          {{ oracle_gi_nic_pub }} must be in {{ molecule_net_pub }}/24 (molecule-seha-pub),
+          {{ oracle_gi_nic_priv }} in {{ molecule_net_priv }}/24 (molecule-seha-priv)
+
+    # docker adds the private IP of the hostname to /etc/hosts, see ../shared_config/tasks/cluster/etc_hosts.yml
+    - name: Remove private IP of hostname from /etc/hosts
+      ansible.builtin.include_tasks: ../shared_config/tasks/cluster/etc_hosts.yml
+
+- name: Converge os
+  ansible.builtin.import_playbook: opitzconsulting.ansible_oracle.os
+
+# Shared storage for ASM: loop devices on sparse files in the docker volume molecule-seha-asm,
+# see ../shared_config/tasks/cluster/asm_loop_devices.yml (also used by start.yml after a restart of WSL/docker)
+- name: Shared ASM disks with loop devices
+  hosts: seha
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    - name: Shared ASM disks with loop devices
+      ansible.builtin.include_tasks: ../shared_config/tasks/cluster/asm_loop_devices.yml
+
+- name: Prepare container for Grid Infrastructure
+  hosts: seha
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tasks:
+    # init.ohasd refuses to start in Docker with cgroupv2, see tasks/cluster/ohasd_docker.yml
+    - name: Patch init.ohasd for Docker with cgroupv2
+      ansible.builtin.include_tasks: ../shared_config/tasks/cluster/ohasd_docker.yml
+
+# installation media and patches are unpacked directly from /vagrant
+# gridSetup.sh with ConfigTools: root.sh on the 1st node creates the diskgroup
+# oracle_asm_init_dg (OCR, voting files), oraasm_manage_diskgroups the others
+- name: Converge swgi
+  ansible.builtin.import_playbook: opitzconsulting.ansible_oracle.swgi
+  vars:
+    oracle_sw_copy: false
+    is_sw_source_local: true
+
+# SE2 home of the SEHA database: runInstaller on every node (SEHA is like a Single Instance home)
+- name: Converge swdb
+  ansible.builtin.import_playbook: opitzconsulting.ansible_oracle.swdb
+  vars:
+    oracle_sw_copy: false
+    is_sw_source_local: true
+
+# SEHA database SEHADB: dbca on the 1st node (SINGLE), nodes/password file/local_listener, PDB
+- name: Converge manage_db
+  ansible.builtin.import_playbook: opitzconsulting.ansible_oracle.manage_db
