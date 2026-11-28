@@ -1,0 +1,68 @@
+---
+# State of the SEHA database: running on exactly one node, PDBs open
+# Input:  _seha_via      node, which executes srvctl (must be running)
+#         _seha_expect   node, where the database must run (default: any node)
+#         _seha_retries  number of retries, every 10 seconds (default 1)
+# Output: _seha_active   node of the instance
+- name: seha_state | State of the database in the Clusterware
+  ansible.builtin.command:
+    argv: ["{{ _seha_db_home }}/bin/srvctl", status, database, -db, "{{ _seha_db_unique }}"]
+  environment:
+    ORACLE_HOME: "{{ _seha_db_home }}"
+  become: true
+  become_user: oracle
+  delegate_to: "{{ _seha_via }}"
+  register: _seha_srvctl
+  changed_when: false
+  failed_when: false
+  until: >-
+    _seha_srvctl.rc == 0
+    and (_seha_srvctl.stdout_lines | select('search', 'is running on node') | list | length) == 1
+    and (_seha_expect | default('') | length == 0
+         or ('is running on node ' ~ _seha_expect) in _seha_srvctl.stdout)
+  retries: "{{ _seha_retries | default(1) | int }}"
+  delay: 10
+
+- name: seha_state | The database runs on exactly one node
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _seha_srvctl.rc == 0
+      - (_seha_srvctl.stdout_lines | select('search', 'is running on node') | list | length) == 1
+      - _seha_expect | default('') | length == 0 or ('is running on node ' ~ _seha_expect) in _seha_srvctl.stdout
+    fail_msg: "{{ _seha_srvctl.stdout_lines | default([]) }} {{ _seha_srvctl.stderr | default('') }} (expected: {{ _seha_expect | default('any node') }})"
+
+- name: seha_state | Node of the instance
+  ansible.builtin.set_fact:
+    _seha_active: "{{ _seha_srvctl.stdout | regex_findall('is running on node ([^ ]+)') | first }}"
+
+# PDBs are open after the start of the instance (SAVE STATE), the instance may still be opening the PDBs
+- name: seha_state | PDBs not open
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      printf '%s\n' 'set heading off feedback off pagesize 0' \
+        "select count(*) from v\$pdbs where name <> 'PDB\$SEED' and open_mode <> 'READ WRITE';" \
+        | sqlplus -s -L / as sysdba | awk '$1 ~ /^[0-9]+$/ {print $1}'
+    executable: /bin/bash
+  environment:
+    ORACLE_HOME: "{{ _seha_db_home }}"
+    ORACLE_SID: "{{ _seha_db_sid }}"
+    PATH: "{{ _seha_db_home }}/bin:/usr/bin:/bin"
+  become: true
+  become_user: oracle
+  delegate_to: "{{ _seha_active }}"
+  register: _seha_pdbs
+  changed_when: false
+  failed_when: false
+  until: _seha_pdbs.rc == 0 and _seha_pdbs.stdout | trim == '0'
+  retries: 12
+  delay: 10
+
+- name: seha_state | All PDBs are open
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _seha_pdbs.rc == 0
+      - _seha_pdbs.stdout | trim == '0'
+    fail_msg: "PDBs not open on {{ _seha_active }}: {{ _seha_pdbs.stdout | default('') }} {{ _seha_pdbs.stderr | default('') }}"

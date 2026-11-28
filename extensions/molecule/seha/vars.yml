@@ -1,0 +1,10 @@
+---
+# Variables of the SEHA database for the plays on localhost (side_effect.yml)
+# The play does not run on a node of the cluster => values of the 1st node
+_seha_first: "{{ groups['seha'][0] }}"
+_seha_db: >-
+  {{ hostvars[_seha_first]['oracle_databases'] | selectattr('state', 'equalto', 'present')
+     | selectattr('oracle_db_type', 'equalto', 'SEHA') | first }}
+_seha_db_home: "{{ hostvars[_seha_first]['db_homes_config'][_seha_db.home].oracle_home }}"
+_seha_db_unique: "{{ _seha_db.oracle_db_unique_name | default(_seha_db.oracle_db_name) }}"
+_seha_db_sid: "{{ _seha_db.oracle_db_instance_name | default(_seha_db.oracle_db_name) }}"

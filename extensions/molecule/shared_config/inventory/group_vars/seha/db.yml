@@ -1,0 +1,65 @@
+---
+# SEHA database SEHADB (Oracle Database 19c Standard Edition 2) on the cluster molecule-seha
+#
+# Standard Edition High Availability: Single Instance database, which is a resource of the
+# Clusterware and runs on one node. The Clusterware restarts it on the other node after a failure.
+# - Grid Infrastructure is 26ai, SE2 for 26ai is not available yet => 19c
+# - the same SE2 home with local binaries on every node (oracle_db_type: SEHA, installed on every node
+#   separately, no clusterNodes), release 19.13 or later is required for SEHA
+# - datafiles, spfile and password file only in ASM
+db_homes_config:
+  db19-seha-se2:
+    version: 19.3.0.0
+    oracle_home: "/u01/app/oracle/product/19/db_{{ molecule_ru_19_nodot }}"
+    imagename: "db_home_{{ molecule_ru_19 }}.zip"
+    edition: SE2
+    readonly_home: false
+    oracle_home_name: "db{{ molecule_ru_19_nodot }}sehase"
+
+db_homes_installed:
+  - home: db19-seha-se2
+    state: present
+    apply_patches: false
+
+# The listener LISTENER and the SCAN listener are resources of Grid Infrastructure.
+oracle_databases:
+  - home: db19-seha-se2
+    oracle_db_name: SEHADB
+    oracle_db_type: SEHA
+    storage_type: ASM
+    oracle_database_type: MULTIPURPOSE
+    redolog_size: 50M
+    redolog_groups: 2
+    listener_port: 1521
+    archivelog: false
+    flashback: false
+    force_logging: false
+    state: present
+    init_parameters:
+      - {name: max_pdbs, value: '3', scope: both, state: present}
+      - {name: control_management_pack_access, value: 'NONE', scope: both, state: present}
+      - {name: db_create_file_dest, value: '+DATA', scope: both, state: present}
+      - {name: db_recovery_file_dest_size, value: '8G', scope: both, state: present, dbca: false}
+      - {name: db_recovery_file_dest, value: '+FRA', scope: both, state: present}
+      - {name: recyclebin, value: 'off', scope: spfile, state: present}
+      - {name: pga_aggregate_target, value: '256M', scope: both, state: present}
+      - {name: processes, value: '320', scope: spfile, state: present}
+      - {name: sga_target, value: '1536M', scope: spfile, state: present}
+
+# defaults of group_vars/all refer to the home db19-si-ee => no tnsnames.ora, sqlnet.ora, wallet yet
+# PDB ORCLPDB1 (save state: open after a relocation of the database)
+oracle_pdbs:
+  - cdb: SEHADB
+    home: db19-seha-se2
+    pdb_name: ORCLPDB1
+    listener_port: 1521
+    state: present
+tnsnames_installed: []
+sqlnet_installed: []
+oracle_wallet_config: []
+
+# The database runs on one node only (SEHA) and moves with a relocation. The connection of the modules goes
+# through the SCAN listener (remote_listener of the database), which redirects to the node of the database.
+oracle_hostname: "{{ oracle_scan }}"
+# ASM is a resource of the local node, not registered at the SCAN listener
+oraasm_manage_diskgroups_hostname: "{{ ansible_fqdn }}"
