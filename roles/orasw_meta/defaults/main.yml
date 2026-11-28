@@ -592,6 +592,7 @@ set_oracle_all_editions_options_state: true
 # | is_container | `true` | create a Container Database. Only `true` is allowed for 26ai. Set `is_container: false` for a non-CDB with 19c. |
 # | omf | `true` | Oracle Managed Files (dbca `-useOMF`). `omf: true` needs `db_create_file_dest` and `db_recovery_file_dest` in `init_parameters`. OMF is strongly recommended. `omf: false` is only allowed with `storage_type: FS`, needs an own DBCA template without OMF (`dbca_templatename`) and is not tested. |
 # | storage_type | `FS` | `FS` or `ASM`. `ASM` requires `omf: true`. |
+# | oracle_db_type | `SI` | `SI`, `RAC`, `RACONENODE` or `SEHA` (Standard Edition High Availability: Single Instance database with ASM in a Grid Infrastructure cluster, see below). |
 #
 # Container Databases (`is_container: true`, default) need `max_pdbs` in `init_parameters` (assert)
 # with the number of PDBs allowed by the license: max. 3 for `SE2`, max. 1024 for `EE`.
@@ -670,6 +671,10 @@ set_oracle_all_editions_options_state: true
 # | state | `present`, `absent` or `reset` |
 # | sid | instance name for the `SID` clause, default `*` (all instances). Case-sensitive, e.g. for `local_listener` per RAC instance. The instance does not need to run, then only the spfile is changed. |
 # | dbca | `false`: not used during creation with dbca (only `oracle_databases`). Default `true`, `false` for entries with `sid` other than `*`. `dbca: true` with `sid` other than `*` is not allowed (dbca has no `SID` clause). |
+#
+# *SEHA* (`oracle_db_type: SEHA`, Standard Edition High Availability): Single Instance database of Standard Edition 2 (19.13 or later), which runs on one node of a Grid Infrastructure cluster (`oracle_install_option_gi: CRS_CONFIG`) and is relocated by the Clusterware (`srvctl relocate database`).
+# The SE2 home with local binaries is installed on every node separately (`oraswdb_install`). `oradb_manage_db` creates the database with dbca on the 1st node (`SINGLE`, `storage_type: ASM`) and configures all nodes of the cluster (`srvctl modify database -node`), the password file in ASM and the alias of `local_listener` (`LISTENER_<SID>`) on every node.
+# The database runs on one node only => `oracle_hostname: "{{ oracle_scan }}"` connects the modules over the SCAN listener, independent of the node of the database.
 #
 # Single Instance databases (also with Oracle Restart) need `local_listener` in `init_parameters`, e.g. `{name: local_listener, value: '//localhost:1521', scope: both, state: present}`. The alias from DBCA in `tnsnames.ora` is missing after a switch of the ORACLE_HOME.
 # @end
