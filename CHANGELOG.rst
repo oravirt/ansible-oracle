@@ -4,6 +4,45 @@ opitzconsulting.ansible\_oracle Release Notes
 
 .. contents:: Topics
 
+v5.1.0
+======
+
+Minor Changes
+-------------
+
+- .yamllint: make config compatible with ansible-lint yaml rule (octal-values, braces, comments) and quote implicit octal file modes (oravirt#746)
+- autoupgrade: Gold Images of Grid Infrastructure are renamed to ``autoupgrade_download_gold_image_prefix_gi`` (default ``gi_goldimage_``) + release, e.g. ``gi_goldimage_26_04.zip``, with the symlink ``gi_goldimage_26_latest.zip`` (``autoupgrade_download_gold_image_latest``). Before, they were renamed like database Gold Images to ``db_home_<release>.zip`` and collided with them (oravirt#743)
+- doc: ASM Filter Driver (``device_persistence: asmfd``) is desupported by Oracle with 26ai and not supported by ansible-oracle for Oracle Restart and Grid Infrastructure 26ai (featurelist, see doc/guides/breaking_changes.adoc) (oravirt#743)
+- example: MRP added to autoupgrade_download_patches in beginner and dataguard, so Gold Images contain the MRP in addition to the RU (oravirt#732)
+- example: new example restart with Oracle Restart 26ai, ASM disks with udev and Gold Images of Grid Infrastructure and database from AutoUpgrade (doc/guides/restart.adoc) (oravirt#743)
+- molecule: new task 'task start S=<scenario>' (tools/start.sh) starts the stopped containers of a scenario again, e.g. after a restart of WSL/docker, and runs start.yml of the scenario if it exists. start.yml of the scenario rac attaches the loop devices of the ASM disks again, restarts the Clusterware stack and waits for the RAC databases (oravirt#726)
+- oradb_manage_db, oraswdb_install, orasw_meta: new oracle_db_type SEHA (Standard Edition High Availability). The SE2 home is installed on every node of the Grid Infrastructure cluster, dbca creates the Single Instance database on the 1st node, all nodes of the cluster and the password file in ASM are configured. local_listener needs an alias per node (template tnsnameslistener, tnsnames_installed) and an entry in init_parameters, this is asserted. Tested in the molecule scenario seha (Grid Infrastructure 26ai, Oracle Database 19c) (oravirt#745)
+- orahost: install the required packages of the official lists of Oracle on RHEL/OL 8 and 9 (``oracle_packages_el8``, ``oracle_packages_el9``, Grid Infrastructure Installation and Upgrade Guide 26ai). Before, no packages for Oracle were installed on RHEL/OL 8 and 9, e.g. ``compat-openssl11`` was missing for the prerequisite checks of Grid Infrastructure 26ai (oravirt#743)
+- oraswgi_install: Oracle Restart uses ``runcluvfy.sh`` of the unpacked installation media in ``oracle_home_gi`` for ``cluvfy stage -pre hacfg``, when the standalone CVU (role oracluvfy) is not available and ``oracle_sw_copy`` is false. AutoUpgrade does not download the standalone CVU as a file (oravirt#743)
+- oraswgi_install: stop with an assert, when ``device_persistence: asmfd`` is used with Grid Infrastructure / Oracle Restart 26ai. The ASM Filter Driver is desupported by Oracle with 26ai (see doc/guides/breaking_changes.adoc) (oravirt#743)
+- renovate: update ansible-doctor from 8.4.4 to 8.4.5 (oravirt#737)
+- renovate: update ansible-lint from 26.11.0 to 26.11.1 (oravirt#738)
+- renovate: update ansible-navigator from 26.11.0 to 26.11.1 (oravirt#739)
+- renovate: update antsibull-changelog from 0.37.0 to 0.38.0 (oravirt#735)
+- renovate: update docker.io/floryn90/hugo from 0.170.0 to 0.170.1 (oravirt#725)
+- renovate: update ghcr.io/puppeteer/puppeteer from 25.18.1 to 25.19.0 (oravirt#741)
+- renovate: update molecule from 26.11.0 to 26.11.1 (oravirt#740)
+- renovate: update oracledb from 26.1.0 to 26.2.0 (oravirt#736)
+
+Bugfixes
+--------
+
+- oracle_db: state started and restarted failed for a Single Instance database in a cluster (type SINGLE in the Clusterware, e.g. Standard Edition High Availability) with PRCD-1035 (srvctl status instance, #742). The module uses srvctl ... database for the type SINGLE and no -node for the start, the Clusterware selects the node (oravirt#745)
+- oracle_parameter: values with ``:`` were not enclosed in single quotes, e.g. ``local_listener`` with ``<hostname>:1521`` and a hostname without ``-`` or ``.`` failed with ORA-00922 (oravirt#743)
+- oradb_facts: an unreachable database of a standby configuration (db_standby_config) fails the play, when the member is not a physical standby (e.g. the primary after dbca). Before, the state was set to unreachable without an error and roles like oradb_manage_parameters skipped the database silently (dg_broker_start not set). The fail message shows the connection data and the error, oradb_facts_ignore_unreachable: true disables the fail (oravirt#733)
+- oradb_manage_db: task 'listener | Start/Reload Listener' is idempotent now. The listener is only reloaded when listener.ora differs from the state at the last start/reload (sha256 stamp file next to listener.ora) (oravirt#730)
+- oradb_rman: autofs is only restarted when /etc/auto.master was changed (oravirt#729)
+- oradb_rman: fixed 'NoneType has no len()' in rman_backup.cfg.j2 when no RMAN catalog is configured (oravirt#727)
+- oradb_standby: Flashback Database on a physical standby fails with ORA-38788 on a primary without activity. A log switch is executed on the primary and the standby has to apply it before FLASHBACK ON (oravirt#734)
+- orahost: ``kernel.panic`` was missing in ``oracle_sysctl``. The prerequisite checks of Grid Infrastructure 26ai failed with PRVG-1205. New default ``kernel.panic = 10`` (minimum value of Oracle) (oravirt#743)
+- orahost: task 'Disable Transparent Hugepages (runtime)' is idempotent now, it only reports changed when Transparent Hugepages were not already disabled (oravirt#728)
+- orahost: task 'Disable selinux (runtime)' is idempotent now, setenforce is only executed when SELinux is in enforcing mode (oravirt#731)
+
 v5.0.0
 ======
 
