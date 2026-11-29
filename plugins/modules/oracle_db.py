@@ -1167,6 +1167,24 @@ def start_db(
     )
 
 
+def is_single_instance_db_in_cluster(module, oracle_home, db_name, script_env):
+    """True for a Single Instance database in the Clusterware (type SINGLE),
+    e.g. Standard Edition High Availability (SEHA).
+
+    is_cluster is true for every Clusterware installation. A SINGLE database
+    is not a cluster database: srvctl ... instance fails with PRCD-1035 and
+    the Clusterware selects the node of the database (no -node).
+    """
+    if not is_cluster:
+        return False
+    command = '%s/bin/srvctl config database -d %s' % (oracle_home, db_name)
+    rc, stdout, stderr = module.run_command(command, environ_update=script_env)
+    if rc != 0:
+        return False
+    db_type = re.search(r'^Type:\s*(\S+)', stdout, re.MULTILINE)
+    return bool(db_type) and db_type.group(1).upper() == 'SINGLE'
+
+
 def start_instance(
     module,
     oracle_home,
@@ -1184,6 +1202,13 @@ def start_instance(
     if gimanaged:
         if db_unique_name is not None:
             db_name = db_unique_name
+
+        # SEHA: Single Instance database in a cluster => srvctl ... database
+        single_instance = is_single_instance_db_in_cluster(
+            module, oracle_home, db_name, script_env
+        )
+        if single_instance:
+            israc = False
 
         if israc:
             command = '%s/bin/srvctl status instance -d %s -i %s' % (
@@ -1214,7 +1239,7 @@ def start_instance(
                     instance_name,
                 )
             else:
-                if is_cluster:
+                if is_cluster and not single_instance:
                     command = '%s/bin/srvctl start database -d %s -node %s ' % (
                         oracle_home,
                         db_name,
