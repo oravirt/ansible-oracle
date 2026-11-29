@@ -1,6 +1,8 @@
 ---
 # Side-Effect of the scenario seha (SEHA database on Grid Infrastructure 26ai)
 # - Relocation: srvctl relocate database to the other node and back
+# - Restart: a static parameter in the spfile, oradb_manage_parameters restarts the database with oracle_db
+#   (restart_spparameter_changed). The module must use srvctl ... database for the type SINGLE (issue #742).
 # - Failover: the container of the node with the running instance is killed (docker kill, like the
 #   failure of a node), the Clusterware starts the database on the other node. Afterwards the
 #   container is started again and the cluster is started (start.yml), the database stays on the
@@ -71,6 +73,107 @@
         _seha_via: "{{ _seha_origin }}"
         _seha_expect: "{{ _seha_origin }}"
         _seha_retries: 12
+
+# Restart of the database by oracle_db (state: restarted) in a cluster: oradb_manage_parameters bounces the
+# database, when a parameter with scope=spfile differs from the memory
+# (restart_spparameter_changed). The type of the database in the Clusterware is SINGLE (no RAC)
+# => srvctl ... database, not srvctl ... instance.
+# db_files is static and not in the inventory: the value in the spfile is changed (memory stays),
+# the restart makes it active.
+- name: Side-Effect - Restart of the SEHA database after a change of a static parameter
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: Node with the running instance
+      ansible.builtin.include_tasks: tasks/seha_state.yml
+      vars:
+        _seha_via: "{{ _seha_first }}"
+
+    - name: Value of db_files in memory
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          printf '%s\n' 'set heading off feedback off pagesize 0' \
+            "select value from v\$parameter where name = 'db_files';" \
+            | sqlplus -s -L / as sysdba | awk 'NF {print $1}'
+        executable: /bin/bash
+      environment:
+        ORACLE_HOME: "{{ _seha_db_home }}"
+        ORACLE_SID: "{{ _seha_db_sid }}"
+        PATH: "{{ _seha_db_home }}/bin:/usr/bin:/bin"
+      become: true
+      become_user: oracle
+      delegate_to: "{{ _seha_active }}"
+      register: _seha_db_files
+      changed_when: false
+
+    - name: New value of db_files in the spfile
+      ansible.builtin.set_fact:
+        _seha_db_files_new: "{{ _seha_db_files.stdout | trim | int + 1 }}"
+
+    - name: Change db_files in the spfile (the memory keeps the value)
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          printf '%s\n' "alter system set db_files={{ _seha_db_files_new }} scope=spfile sid='*';" \
+            | sqlplus -s -L / as sysdba
+        executable: /bin/bash
+      environment:
+        ORACLE_HOME: "{{ _seha_db_home }}"
+        ORACLE_SID: "{{ _seha_db_sid }}"
+        PATH: "{{ _seha_db_home }}/bin:/usr/bin:/bin"
+      become: true
+      become_user: oracle
+      delegate_to: "{{ _seha_active }}"
+      register: _seha_alter
+      changed_when: true
+      failed_when: "'System altered' not in _seha_alter.stdout"
+
+- name: Side-Effect - manage_db with restart of the database (spfile differs from memory)
+  ansible.builtin.import_playbook: opitzconsulting.ansible_oracle.manage_db
+  vars:
+    restart_spparameter_changed: true
+
+- name: Side-Effect - State after the restart of the database
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars_files:
+    - vars.yml
+  tasks:
+    - name: The database runs on one node, all PDBs are open
+      ansible.builtin.include_tasks: tasks/seha_state.yml
+      vars:
+        _seha_via: "{{ _seha_first }}"
+
+    - name: Value of db_files in memory after the restart
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          printf '%s\n' 'set heading off feedback off pagesize 0' \
+            "select value from v\$parameter where name = 'db_files';" \
+            | sqlplus -s -L / as sysdba | awk 'NF {print $1}'
+        executable: /bin/bash
+      environment:
+        ORACLE_HOME: "{{ _seha_db_home }}"
+        ORACLE_SID: "{{ _seha_db_sid }}"
+        PATH: "{{ _seha_db_home }}/bin:/usr/bin:/bin"
+      become: true
+      become_user: oracle
+      delegate_to: "{{ _seha_active }}"
+      register: _seha_db_files_after
+      changed_when: false
+
+    - name: The restart activated the value of the spfile
+      ansible.builtin.assert:
+        quiet: true
+        that: _seha_db_files_after.stdout | trim | int == _seha_db_files_new | int
+        fail_msg: >-
+          db_files is {{ _seha_db_files_after.stdout | trim }}, expected {{ _seha_db_files_new }}:
+          the database was not restarted
 
 - name: Side-Effect - Failover of the SEHA database
   hosts: localhost
