@@ -366,6 +366,52 @@ IMPORTANT: Invoking `/pr` allows Claude to push the branch and to create the Pul
 
 IMPORTANT: This is only needed for creating new Releases in `ansible-oracle` - not for development!
 
+[[release-overview]]
+=== Release overview
+
+A release is created with the `release:*` tasks from the repository root.
+All commands are executed in `nix-shell`, which provides `task`, `gh`, `jq` and `.venv/antsibull`.
+The details of each step are described in <<creating-new-releases>>.
+
+Prerequisites:
+
+* `origin` is your fork, `upstream` is `oravirt/ansible-oracle`.
+* `gh auth status` shows a valid login.
+* All Pull-Requests for the release are merged and contain their changelog fragments.
+* `docker` and `rsync` are available for the website.
+
+Steps:
+
+. Create the release branch `pr/<version>` from the base branch:
++
+----
+nix-shell
+git fetch upstream
+git switch -c pr/5.1.0 upstream/master
+----
+. Check the release with a dry-run, then create the Release-Pull-Request:
++
+----
+task release:pr -- -n
+task release:pr
+----
+. Review the changelog and the fragments, then commit and push them to `pr/<version>` (inside `nix-shell`, because of the pre-commit hooks).
+. Merge the Release-Pull-Request on GitHub.
+. Create the tag, the draft release and update the website:
++
+----
+task release:draft
+----
+. Publish the draft release on GitHub.
+. Deploy the collection to Ansible Galaxy:
++
+----
+task release:galaxy
+----
+
+Only the review and commit of the changelog, the merge of the Pull-Request and the publication of the release are manual steps.
+
+For a release from a maintenance branch use `release/<major>.x` as base branch and add the branch or the tag to the tasks, e.g. `task release:pr -- -b release/4.x` and `task release:galaxy -- -t v4.17.1`.
 
 === Install antsibull-changelog
 
@@ -443,6 +489,7 @@ tools/release/galaxy_version.sh fix
 
 The script is also available as `task example:check` and `task example:fix` from the repository root.
 
+[[creating-new-releases]]
 === Creating new releases
 
 `tools/release/build_release.sh` executes the whole release process:
