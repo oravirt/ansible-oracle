@@ -1,0 +1,19 @@
+{#
+Alias for local_listener (oracle_tnsnames_config: tnstemplate: listener), only the address(es) of the listener.
+The address is defined per host, e.g. with the VIP of the node (oracle_node_vip):
+
+oracle_tnsnames_config:
+  SEHADB_LOCAL:
+    tnstemplate: listener
+    address:
+      - host: "{{ oracle_node_vip }}"
+        port: 1521
+#}
+# do not edit the configuration manually.
+# The execution of ansible-oracle automatically replace all manual changes!
+{{ tnsinst.tnsname | upper }} =
+  (ADDRESS_LIST =
+{% for addr in oracle_tnsnames_config[tnsinst.tnsname]['address'] %}
+    (ADDRESS = (PROTOCOL = {{ addr.tcp | default('TCP') }})(HOST = {{ addr.host }})(PORT = {{ addr.port | default(listener_port) }}))
+{% endfor %}
+  )

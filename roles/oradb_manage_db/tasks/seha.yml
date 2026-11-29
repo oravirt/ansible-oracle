@@ -6,8 +6,9 @@
 # - only the 1st node is a configured node => all nodes of the cluster (srvctl modify database -node)
 # - the password file is a local file => in ASM, otherwise it is missing after a relocation
 #   (SPFILE and datafiles are created in ASM by dbca)
-# - dbca writes the alias of local_listener (LISTENER_<SID>) into the tnsnames.ora of the 1st node only
-#   => the alias with the name of the node on all other nodes
+# - local_listener: dbca writes the alias LISTENER_<SID> into the tnsnames.ora of the 1st node only
+#   => local_listener is defined by the inventory: an alias per node (tnsnames_installed, address of the
+#   node, e.g. the VIP) and the parameter local_listener in init_parameters (assert below)
 # The SCAN listener as remote_listener is set by dbca.
 - name: seha | Variables
   ansible.builtin.set_fact:
@@ -102,17 +103,22 @@
               - "{{ _seha_pwfile_asm }}"
           changed_when: true
 
-# local_listener of the database: LISTENER_<SID> (dbca), the alias must exist on every node
-# with the address of the node => the database registers at the node listener after the relocation
-- name: seha | Alias of local_listener on the other nodes
-  ansible.builtin.blockinfile:
-    path: "{{ _oracle_home_db }}/network/admin/tnsnames.ora"
-    create: true
-    owner: "{{ oracle_user }}"
-    group: "{{ oracle_group }}"
-    mode: "0644"
-    marker: "# {mark} ANSIBLE MANAGED local_listener of {{ _seha_db_unique_name }}"
-    block: |
-      LISTENER_{{ _seha_sid }} =
-        (ADDRESS = (PROTOCOL = TCP)(HOST = {{ ansible_facts['hostname'] }})(PORT = {{ odb.listener_port | default(1521) }}))
-  when: not orasw_meta_primary_node | bool
+# local_listener: the alias must exist on every node with the address of the node. The database registers
+# at the listener of the node where it is running, also after a relocation.
+- name: seha | local_listener in init_parameters
+  ansible.builtin.assert:
+    that:
+      - _seha_local_listener | length == 1
+      - (_seha_local_listener | first).state | default('present') == 'present'
+      - (_seha_local_listener | first).scope | default('both') in ('both', 'spfile')
+    quiet: true
+    fail_msg: >-
+      SEHA needs local_listener in init_parameters of {{ odb.oracle_db_name }} (sid '*' = all instances,
+      the default) with the alias of the node listener from tnsnames_installed, e.g.
+      {name: local_listener, value: '{{ odb.oracle_db_name | upper }}_LOCAL', scope: both, state: present, dbca: false}.
+      The alias must be defined per node in tnsnames_installed / oracle_tnsnames_config (tnstemplate: listener).
+  vars:
+    _seha_local_listener: >-
+      {{ odb.init_parameters | default([])
+         | selectattr('name', 'equalto', 'local_listener')
+         | rejectattr('sid', 'defined') | list }}
