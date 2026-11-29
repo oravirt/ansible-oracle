@@ -45,6 +45,9 @@ oracle_databases:
       - {name: pga_aggregate_target, value: '256M', scope: both, state: present}
       - {name: processes, value: '320', scope: spfile, state: present}
       - {name: sga_target, value: '1536M', scope: spfile, state: present}
+      # alias SEHADB_LOCAL (tnsnames_installed): address of the node listener (VIP), different on every node.
+      # dbca: false => set after the creation, dbca would use LISTENER_SEHADB (only in the tnsnames.ora of node 1)
+      - {name: local_listener, value: 'SEHADB_LOCAL', scope: both, state: present, dbca: false}
 
 # defaults of group_vars/all refer to the home db19-si-ee => no tnsnames.ora, sqlnet.ora, wallet yet
 # PDB ORCLPDB1 (save state: open after a relocation of the database)
@@ -54,7 +57,19 @@ oracle_pdbs:
     pdb_name: ORCLPDB1
     listener_port: 1521
     state: present
-tnsnames_installed: []
+# local_listener: individual alias SEHADB_LOCAL in tnsnames_ansible.ora of every node, the address is the VIP of the
+# node (oracle_node_vip of host_vars). The parameter local_listener of the database (init_parameters) points to it.
+# The database registers at the listener of the node where it is running => alias required on all nodes.
+oracle_tnsnames_config:
+  SEHADB_LOCAL:
+    tnstemplate: listener
+    address:
+      - host: "{{ oracle_node_vip }}"
+        port: 1521
+tnsnames_installed:
+  - tnsname: SEHADB_LOCAL
+    home: db19-seha-se2
+    state: present
 sqlnet_installed: []
 oracle_wallet_config: []
 

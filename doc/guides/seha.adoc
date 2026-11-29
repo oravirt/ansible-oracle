@@ -1,0 +1,207 @@
+:toc:
+:toc-placement!:
+:toclevels: 4
+toc::[]
+
+:sectnums:
+:sectnumlevels: 4
+
+== Standard Edition High Availability (SEHA)
+
+Standard Edition High Availability (SEHA) protects a Single Instance database of Oracle Database Standard Edition 2 (SE2) against the failure of a node.
+The database is a resource of the Clusterware of Grid Infrastructure and runs on *one* node at a time.
+After the failure of the node, or with `srvctl relocate database`, the Clusterware starts it on another node of the cluster.
+SEHA is not RAC: there is only one instance, no Cache Fusion and no shared ORACLE_HOME.
+
+NOTE: Terms (Oracle Restart, Grid Infrastructure, RAC, SEHA): see link:../featurelist.adoc[Featurelist].
+
+.State in `ansible-oracle`
+[IMPORTANT]
+====
+SEHA is new. It is tested only with
+
+* Grid Infrastructure *26ai* (2 nodes) and
+* Oracle Database *19c* Standard Edition 2 (release update 19.13 or later is required by Oracle)
+
+in the molecule scenario `seha` (see <<Test environment: molecule scenario seha>>).
+Oracle Database 26ai is not tested, because there is no SE2 home for 26ai yet.
+Grid Infrastructure 19c is not tested.
+====
+
+=== Grid Infrastructure
+
+The Grid Infrastructure part is identical to a cluster for RAC and is *not* repeated here.
+Everything about the inventory structure, networks, SCAN, VIPs, name resolution, SSH equivalence, shared storage for ASM, ASM disk groups and the primary node is described in
+link:restart_rac.adoc#_grid_infrastructure_cluster[Grid Infrastructure (cluster)].
+Only `oracle_install_option_gi: CRS_CONFIG` (cluster) is possible, Oracle Restart (`HA_CONFIG`) is not enough.
+
+=== Differences to a Single Instance database
+
+[options="header" cols="2,3,3"]
+|=======================
+|
+|Single Instance (`SI`)
+|SEHA (`SEHA`)
+
+|`oracle_db_type`
+|`SI` (default)
+|`SEHA`
+
+|Edition
+|`SE2` or `EE`
+|`SE2` (SEHA is a feature of Standard Edition 2)
+
+|Grid Infrastructure
+|none, or Oracle Restart
+|cluster with at least 2 nodes (`CRS_CONFIG`)
+
+|ORACLE_HOME
+|on the host
+|*on every node*, same path, same OS users and groups, installed separately on each node (local binaries, no `clusterNodes`)
+
+|Storage
+|`FS` or `ASM`
+|`ASM`, with `omf: true`. The datafiles, the SPFILE and the password file are in ASM, otherwise they are not available on the other node.
+
+|Creation (`dbca`)
+|on the host
+|on the 1st node, as Single Instance (`SINGLE`). Only the 1st node is registered in the Clusterware.
+
+|Registration in the Clusterware
+|Oracle Restart: by `dbca`
+|`Type: SINGLE`. `oradb_manage_db` adds all nodes of the cluster (`srvctl modify database -node <all nodes>`).
+
+|Password file
+|local file in the ORACLE_HOME
+|in ASM (`orapwd` into the disk group, `srvctl modify database -pwfile`)
+
+|`local_listener`
+|alias of `dbca` or `//localhost:1521`
+|*alias per node, defined in the inventory*, see <<local_listener>>
+
+|`remote_listener`
+|none
+|SCAN listener (set by `dbca`)
+
+|`oracle_hostname` (connection of the modules)
+|host of the database
+|the SCAN, see <<Connection of the modules>>
+|=======================
+
+The home is installed on every node like the home of a Single Instance database (`oraswdb_install`, playbook `swdb`).
+The database is created by `oradb_manage_db` (playbook `manage_db`) once on the primary node.
+Everything else (tablespaces, parameters, PDBs, users ...) works as for a Single Instance database, because it is executed
+against the one running instance.
+
+=== local_listener
+
+CAUTION: `local_listener` is the main difference to a Single Instance database and the most common source of errors with SEHA.
+
+The database registers its services at the listener of the node where it is running.
+After a relocation or a failover this is another node, so the *same parameter value must lead to a different address on every node*.
+
+`dbca` sets `local_listener` to `LISTENER_<SID>` and writes this alias into the `tnsnames.ora` of the *1st node only*.
+On every other node the alias does not exist.
+The instance cannot resolve it there and does not register at the listener of the node.
+Clients connect through the SCAN listener, which does not know the service of the instance.
+
+Therefore the mechanism is defined in the inventory, `oradb_manage_db` does not create the alias itself.
+It asserts only that `local_listener` is set in `init_parameters`.
+The mechanism has 3 parts:
+
+. An alias with the address of the node listener, here the VIP of the node.
+  `oracle_tnsnames_config` with `tnstemplate: listener` defines it,
+  the address is evaluated *per host*, e.g. with `oracle_node_vip` of the `host_vars` of each node.
+. `tnsnames_installed` creates the alias on *every* node (`tnsnames_ansible.ora`, included by the `tnsnames.ora` of the ORACLE_HOME).
+. `init_parameters` sets `local_listener` to the alias.
+  The name is the same on all nodes, the address behind it is different.
+  `dbca: false` sets the parameter after the creation of the database.
+  `sid` stays `*`.
+
+[source,yaml]
+----
+# host_vars/seha-1.yml                      # host_vars/seha-2.yml
+oracle_node_vip: seha-1-vip                 oracle_node_vip: seha-2-vip
+
+# group_vars
+oracle_tnsnames_config:
+  SEHADB_LOCAL:
+    tnstemplate: listener
+    address:
+      - host: "{{ oracle_node_vip }}"       # differs per node
+        port: 1521
+
+tnsnames_installed:
+  - tnsname: SEHADB_LOCAL
+    home: db19-seha-se2
+    state: present
+
+oracle_databases:
+  - home: db19-seha-se2
+    oracle_db_name: SEHADB
+    oracle_db_type: SEHA
+    storage_type: ASM
+    init_parameters:
+      - {name: local_listener, value: 'SEHADB_LOCAL', scope: both, state: present, dbca: false}
+----
+
+Result on the node `seha-2`:
+
+----
+SEHADB_LOCAL =
+  (ADDRESS_LIST =
+    (ADDRESS = (PROTOCOL = TCP)(HOST = seha-2-vip)(PORT = 1521))
+  )
+----
+
+NOTE: `remote_listener` is the SCAN listener (`<scan>:1521`) and is set by `dbca`.
+It is identical on all nodes, no further configuration is needed.
+
+=== Connection of the modules
+
+The modules of `ansible-oracle` connect with `oracle_hostname`.
+The database is running on one node only and is moved by the Clusterware, so the node is not fixed.
+Connecting over the SCAN listener works independent of the node: the SCAN redirects to the node of the database.
+
+[source,yaml]
+----
+oracle_hostname: "{{ oracle_scan }}"
+# ASM is a resource of the node and is not registered at the SCAN listener
+oraasm_manage_diskgroups_hostname: "{{ ansible_fqdn }}"
+----
+
+Defaults of `group_vars/all` can refer to the home of a Single Instance database (`tnsnames_installed`, `sqlnet_installed`,
+`oracle_wallet_config`). Override them for SEHA, otherwise `swdb` and `manage_db` fail with an unknown home.
+
+=== Requirements and checks
+
+* `oracle_db_type: SEHA` is meant for a home with `edition: SE2` and `storage_type: ASM` (tested). The role does not assert the edition. It stops, if the SPFILE is not in ASM.
+* Container Databases need `max_pdbs` (max. 3 for `SE2`, assert of `orasw_meta`).
+* The `local_listener` entry in `init_parameters` is asserted by `oradb_manage_db`.
+* `oradb_manage_db` stops, if the database in the Clusterware is not `Type: SINGLE` or the SPFILE is not in ASM.
+* The state of PDBs is saved (`save_state` of the module `oracle_pdb`), they are open again after a relocation.
+
+=== Limitations
+
+* Tested only with Grid Infrastructure 26ai and Oracle Database 19c SE2 (see above).
+* Oracle Database 26ai is not tested, there is no SE2 home available yet.
+* One SEHA database per scenario is tested.
+* Patching of the ORACLE_HOME of a SEHA database (home on every node) is not tested.
+* `storage_type: FS` does not work: datafiles, SPFILE and password file must be reachable from every node.
+* SEHA with Oracle Restart (`HA_CONFIG`) does not exist.
+
+=== Test environment: molecule scenario seha
+
+The molecule scenario `extensions/molecule/seha` installs Grid Infrastructure 26ai on 2 containers with Oracle Linux 9
+and creates the SEHA database `SEHADB` (Oracle Database 19c SE2) with the PDB `ORCLPDB1`.
+It is a test environment, not a template for production.
+The workarounds for containers (loop devices as ASM disks, `init.ohasd` with cgroup v2, `/run/nologin`)
+are the same as in the scenario `rac`, see link:restart_rac.adoc#_test_environment_molecule_scenario_rac[Test environment: molecule scenario rac].
+
+* Own networks and volume: `seha` and `rac` can exist at the same time.
+* `converge.yml` starts only with at least 8 GB usable memory on the Docker host, override with `MOLECULE_SEHA_MIN_FREE_MB=<MB>`.
+* `side_effect.yml` relocates the database to the other node and back, tests a restart with changed parameters
+  and a failover: `docker kill` of the node with the instance, the Clusterware starts the database on the other node.
+  After each step the state is checked: exactly one node runs the database, the PDBs are open,
+  `local_listener` points to the VIP of the running node and the service is registered at its listener.
+* `task start S=seha` starts the cluster after a restart of WSL/Docker.
