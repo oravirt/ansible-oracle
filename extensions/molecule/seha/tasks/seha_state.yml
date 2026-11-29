@@ -66,3 +66,39 @@
       - _seha_pdbs.rc == 0
       - _seha_pdbs.stdout | trim == '0'
     fail_msg: "PDBs not open on {{ _seha_active }}: {{ _seha_pdbs.stdout | default('') }} {{ _seha_pdbs.stderr | default('') }}"
+
+# local_listener: alias of the node (tnsnames_installed, address = VIP of the node) and registration of the
+# service at the listener of the node, where the database is running
+- name: seha_state | local_listener and registration at the listener of the node
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      ll=$(printf '%s\n' 'set heading off feedback off pagesize 0' \
+        "select value from v\$parameter where name = 'local_listener';" \
+        | sqlplus -s -L / as sysdba | awk 'NF {print $1}')
+      echo "local_listener=$ll"
+      lsnrctl status "$ll" | grep -E 'HOST=|Service "{{ _seha_db_sid }}"'
+    executable: /bin/bash
+  environment:
+    ORACLE_HOME: "{{ _seha_db_home }}"
+    ORACLE_SID: "{{ _seha_db_sid }}"
+    PATH: "{{ _seha_db_home }}/bin:/usr/bin:/bin"
+  become: true
+  become_user: oracle
+  delegate_to: "{{ _seha_active }}"
+  register: _seha_lsnr
+  changed_when: false
+  failed_when: false
+  until: _seha_lsnr.rc == 0 and ('Service "' ~ _seha_db_sid ~ '"') in _seha_lsnr.stdout
+  retries: 12
+  delay: 10
+
+- name: seha_state | local_listener points to the VIP of the node, service is registered
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _seha_lsnr.rc == 0
+      - "'local_listener=' ~ _seha_db.init_parameters | selectattr('name', 'equalto', 'local_listener') | map(attribute='value') | first | upper in _seha_lsnr.stdout | upper"
+      - ('HOST=' ~ hostvars[_seha_active]['oracle_node_vip']) in _seha_lsnr.stdout
+      - ('Service "' ~ _seha_db_sid ~ '"') in _seha_lsnr.stdout
+    fail_msg: "{{ _seha_lsnr.stdout_lines | default([]) }} {{ _seha_lsnr.stderr | default('') }} (node {{ _seha_active }}, VIP {{ hostvars[_seha_active]['oracle_node_vip'] }})"

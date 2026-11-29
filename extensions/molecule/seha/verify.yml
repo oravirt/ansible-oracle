@@ -229,3 +229,72 @@
       failed_when: _pdbs_closed.rc != 0 or _pdbs_closed.stdout | trim | int != 0
       delegate_to: "{{ item.stdout | regex_findall('is running on node ([^ ]+)') | first }}"
       run_once: true
+
+# local_listener: the alias of the parameter must exist on EVERY node with the address of this node (VIP),
+# also on the node without the instance. After a relocation or a failover the instance resolves the alias
+# with the tnsnames.ora of the new node (dbca writes LISTENER_<SID> only into the tnsnames.ora of the 1st node).
+- name: Verify local_listener of SEHA databases on every node
+  hosts: seha
+  gather_facts: false
+  become: true
+  become_user: oracle
+  any_errors_fatal: true
+  vars:
+    _seha_databases: >-
+      {{ oracle_databases | selectattr('state', 'equalto', 'present')
+         | selectattr('oracle_db_type', 'equalto', 'SEHA') | list }}
+  tasks:
+    - name: local_listener is defined in init_parameters
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - >-
+            (item.init_parameters | selectattr('name', 'equalto', 'local_listener')
+             | rejectattr('sid', 'defined') | list | length) == 1
+          - (item.init_parameters | selectattr('name', 'equalto', 'local_listener') | map(attribute='value') | first) in oracle_tnsnames_config
+        fail_msg: "local_listener of {{ item.oracle_db_name }} needs an alias in oracle_tnsnames_config (tnsnames_installed)"
+      loop: "{{ _seha_databases }}"
+      loop_control:
+        label: "{{ item.oracle_db_name }}"
+
+    - name: Alias in tnsnames_ansible.ora with the address of this node
+      ansible.builtin.command:
+        argv:
+          - grep
+          - -A4
+          - "^{{ _alias | upper }} ="
+          - "{{ db_homes_config[item.home].oracle_home }}/network/admin/tnsnames_ansible.ora"
+      vars:
+        _alias: >-
+          {{ item.init_parameters | selectattr('name', 'equalto', 'local_listener')
+             | map(attribute='value') | first }}
+      loop: "{{ _seha_databases }}"
+      loop_control:
+        label: "{{ item.oracle_db_name }}"
+      register: _seha_alias
+      changed_when: false
+      failed_when: >-
+        _seha_alias.rc != 0
+        or ('HOST = ' ~ oracle_node_vip ~ ')') not in _seha_alias.stdout
+
+    # the alias must resolve on this node, whether the instance runs here or not
+    - name: tnsping resolves the alias on this node
+      ansible.builtin.command:
+        argv:
+          - "{{ db_homes_config[item.home].oracle_home }}/bin/tnsping"
+          - "{{ _alias }}"
+      vars:
+        _alias: >-
+          {{ item.init_parameters | selectattr('name', 'equalto', 'local_listener')
+             | map(attribute='value') | first }}
+      environment:
+        ORACLE_HOME: "{{ db_homes_config[item.home].oracle_home }}"
+      loop: "{{ _seha_databases }}"
+      loop_control:
+        label: "{{ item.oracle_db_name }}"
+      register: _seha_tnsping
+      changed_when: false
+      # only the resolution is checked, the listener of the VIP may be unreachable (VIP on the other node)
+      failed_when: >-
+        'TNS-03505' in _seha_tnsping.stdout
+        or ('HOST=' ~ oracle_node_vip ~ ')') not in (_seha_tnsping.stdout | replace(' ', ''))
