@@ -7,8 +7,18 @@
 # - the same SE2 home with local binaries on every node (oracle_db_type: SEHA, installed on every node
 #   separately, no clusterNodes), release 19.13 or later is required for SEHA
 # - datafiles, spfile and password file only in ASM
+# Out-of-Place Patching (side_effect.yml): the database runs from the previous RU (converge) and is switched
+# to the current RU. Both homes are installed on every node, the key of the home is fixed, the RU follows
+# molecule_ru_19 / molecule_ru_19_prev.
 db_homes_config:
-  db19-seha-se2:
+  db19prev-seha-se2:
+    version: 19.3.0.0
+    oracle_home: "/u01/app/oracle/product/19/db_{{ molecule_ru_19_prev_nodot }}"
+    imagename: "db_home_{{ molecule_ru_19_prev }}.zip"
+    edition: SE2
+    readonly_home: false
+    oracle_home_name: "db{{ molecule_ru_19_prev_nodot }}sehase"
+  db19curr-seha-se2:
     version: 19.3.0.0
     oracle_home: "/u01/app/oracle/product/19/db_{{ molecule_ru_19_nodot }}"
     imagename: "db_home_{{ molecule_ru_19 }}.zip"
@@ -16,14 +26,20 @@ db_homes_config:
     readonly_home: false
     oracle_home_name: "db{{ molecule_ru_19_nodot }}sehase"
 
+# home of the database, side_effect.yml switches to db19curr-seha-se2
+oracle_seha_home: db19prev-seha-se2
+
 db_homes_installed:
-  - home: db19-seha-se2
+  - home: db19prev-seha-se2
+    state: present
+    apply_patches: false
+  - home: db19curr-seha-se2
     state: present
     apply_patches: false
 
 # The listener LISTENER and the SCAN listener are resources of Grid Infrastructure.
 oracle_databases:
-  - home: db19-seha-se2
+  - home: "{{ oracle_seha_home }}"
     oracle_db_name: SEHADB
     oracle_db_type: SEHA
     storage_type: ASM
@@ -53,7 +69,7 @@ oracle_databases:
 # PDB ORCLPDB1 (save state: open after a relocation of the database)
 oracle_pdbs:
   - cdb: SEHADB
-    home: db19-seha-se2
+    home: "{{ oracle_seha_home }}"
     pdb_name: ORCLPDB1
     listener_port: 1521
     state: present
@@ -68,7 +84,7 @@ oracle_tnsnames_config:
         port: 1521
 tnsnames_installed:
   - tnsname: SEHADB_LOCAL
-    home: db19-seha-se2
+    home: "{{ oracle_seha_home }}"
     state: present
 sqlnet_installed: []
 oracle_wallet_config: []

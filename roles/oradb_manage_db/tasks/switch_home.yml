@@ -1,12 +1,18 @@
 ---
 # Out-of-Place Patching: switch the ORACLE_HOME of an existing database
 #
-# Supported: Single Instance without Grid Infrastructure and Oracle Restart (HA_CONFIG)
+# Supported: Single Instance without Grid Infrastructure and Oracle Restart (HA_CONFIG),
+# SEHA (oracle_db_type: SEHA) in a Grid Infrastructure cluster (CRS_CONFIG)
 #
 # The active ORACLE_HOME is taken from the running instance (/proc/<pid of pmon>/exe)
 # or from the registered ORACLE_HOME when the instance is not running:
 # - without Grid Infrastructure: /etc/oratab
 # - Oracle Restart: srvctl config database
+# - SEHA: srvctl config database (the instance runs on one node only)
+#
+# SEHA: executed on the primary node only (main.yml). The new ORACLE_HOME must be installed on every node
+# (oraswdb_install) and the alias of local_listener must exist in it on every node (tnsnames_installed).
+# SPFile and password file are in ASM => nothing is copied. datapatch runs on the node of the instance.
 #
 # Steps:
 # - create flag file $ORACLE_BASE/switch_home_<SID>.pending
@@ -59,6 +65,24 @@
       failed_when: false
       when:
         - _oradb_manage_db_switch_gi | bool
+
+    # SEHA: the instance runs on one node of the cluster
+    - name: switch_home | Status of the database in the Clusterware (SEHA)
+      ansible.builtin.command:
+        argv:
+          - "{{ _oradb_manage_db_switch_new_home }}/bin/srvctl"
+          - status
+          - database
+          - -db
+          - "{{ _oradb_manage_db_switch_db_unique_name }}"
+      environment: "{{ _oradb_manage_db_switch_env_new }}"
+      become: true
+      become_user: "{{ oracle_user }}"
+      register: _oradb_manage_db_switch_status
+      changed_when: false
+      failed_when: false
+      when:
+        - _oradb_manage_db_switch_seha | bool
 
     - name: switch_home | Read ORACLE_HOME from running instance
       ansible.builtin.shell: |
@@ -183,7 +207,7 @@
           environment: "{{ _oradb_manage_db_switch_env_old }}"
           changed_when: true
           when:
-            - _oradb_manage_db_switch_running_home | length > 0
+            - _oradb_manage_db_switch_instance_running | bool
             - not _oradb_manage_db_switch_gi | bool
 
         - name: switch_home | Stop database from old ORACLE_HOME (Oracle Restart)
@@ -197,7 +221,7 @@
           environment: "{{ _oradb_manage_db_switch_env_old }}"
           changed_when: true
           when:
-            - _oradb_manage_db_switch_running_home | length > 0
+            - _oradb_manage_db_switch_instance_running | bool
             - _oradb_manage_db_switch_gi | bool
 
         - name: switch_home | Check SPFile, PFile and password file in old location
@@ -238,12 +262,14 @@
 
         # also with Grid Infrastructure / Oracle Restart: the Clusterware does not maintain
         # /etc/oratab correctly, DBAs expect the correct ORACLE_HOME (never read for the switch)
+        # SEHA: an existing entry is changed (dbca writes it on the 1st node only), no entry is added
         - name: switch_home | Change ORACLE_HOME in /etc/oratab
           ansible.builtin.lineinfile:
             path: /etc/oratab
             regexp: "^{{ _oradb_manage_db_switch_sid }}:"
             line: >-
               {{ _oradb_manage_db_switch_sid }}:{{ _oradb_manage_db_switch_new_home }}:{{ _oradb_manage_db_switch_oratab_flag }}
+            backrefs: "{{ _oradb_manage_db_switch_seha | bool }}"
           become: true
           become_user: root
 
@@ -282,11 +308,19 @@
         - name: switch_home | Start database from new ORACLE_HOME (Oracle Restart)
           ansible.builtin.shell: |
             set -eu
+            {% if _oradb_manage_db_switch_seha | bool %}
+            # SEHA: the instance may run on another node of the cluster
+            status=$("${ORACLE_HOME}/bin/srvctl" status database -db "${DB_UNIQUE_NAME}")
+            if [[ "${status}" == *"is running on node"* ]] ; then
+            {% else %}
             if pgrep -f "^ora_pmon_${ORACLE_SID}$" > /dev/null ; then
+            {% endif %}
               echo "Database already running"
             else
               "${ORACLE_HOME}/bin/srvctl" start database -db "${DB_UNIQUE_NAME}"
             fi
+          args:
+            executable: /bin/bash
           environment: >-
             {{ _oradb_manage_db_switch_env_new
                | combine({'DB_UNIQUE_NAME': _oradb_manage_db_switch_db_unique_name}) }}
@@ -303,9 +337,11 @@
             EOF
           environment: "{{ _oradb_manage_db_switch_env_new }}"
           changed_when: false
+          # SEHA: the PDBs are opened by the instance (SAVE STATE), the instance may run on another node
           when:
             - odb.is_container | default(true)
             - _oradb_manage_db_switch_role == 'PRIMARY'
+            - not _oradb_manage_db_switch_seha | bool
 
     # The name of the logfile directory is known after the start of datapatch only:
     # $ORACLE_BASE/cfgtoollogs/sqlpatch/sqlpatch_<pid>_<timestamp>/
@@ -318,6 +354,24 @@
           - "Logfiles: {{ oracle_base }}/cfgtoollogs/sqlpatch/sqlpatch_<pid>_<timestamp>/"
           - "Follow the progress on {{ inventory_hostname }} as {{ oracle_user }} with:"
           - "tail -f $(ls -td {{ oracle_base }}/cfgtoollogs/sqlpatch/sqlpatch_*/ | head -1)sqlpatch_invocation.log"
+
+    # SEHA: datapatch connects with OS authentication => on the node of the instance
+    - name: switch_home | Node of the instance (SEHA)
+      ansible.builtin.command:
+        argv:
+          - "{{ _oradb_manage_db_switch_new_home }}/bin/srvctl"
+          - status
+          - database
+          - -db
+          - "{{ _oradb_manage_db_switch_db_unique_name }}"
+      environment: "{{ _oradb_manage_db_switch_env_new }}"
+      register: _oradb_manage_db_switch_status_new
+      changed_when: false
+      failed_when: >-
+        _oradb_manage_db_switch_status_new.rc != 0
+        or (_oradb_manage_db_switch_status_new.stdout | regex_findall('is running on node ([^ ]+)') | length) != 1
+      when:
+        - _oradb_manage_db_switch_seha | bool
 
     - name: switch_home | Execute datapatch
       opitzconsulting.ansible_oracle.oracle_datapatch:
@@ -333,6 +387,9 @@
         service_name: "{{ _db_service_name }}"
         port: "{{ _listener_port_cdb }}"
       environment: "{{ _oradb_manage_db_switch_env_new }}"
+      delegate_to: >-
+        {{ (_oradb_manage_db_switch_status_new.stdout | regex_findall('is running on node ([^ ]+)') | first)
+           if _oradb_manage_db_switch_seha | bool else inventory_hostname }}
       register: _oradb_manage_db_switch_datapatch
       # standby database: SQL changes are applied with Redo Apply from the primary database
       when:

@@ -142,8 +142,13 @@ _oradb_manage_db_switch_oratab_flag: >-
 # Grid Infrastructure: switch with srvctl for Oracle Restart only (RAC is not supported)
 _oradb_manage_db_switch_gi: "{{ _oradb_manage_db_switch_olrloc.stat.exists | default(false) }}"
 
+# SEHA (Single Instance in Grid Infrastructure cluster): switch with srvctl on the primary node only
+_oradb_manage_db_switch_seha: "{{ odb.oracle_db_type | default('SI') | upper == 'SEHA' }}"
+
 _oradb_manage_db_switch_supported: >-
-  {{ not _oradb_manage_db_switch_gi | bool or oracle_install_option_gi == 'HA_CONFIG' }}
+  {{ not _oradb_manage_db_switch_gi | bool
+     or oracle_install_option_gi == 'HA_CONFIG'
+     or (_oradb_manage_db_switch_seha | bool and oracle_install_option_gi == 'CRS_CONFIG') }}
 
 _oradb_manage_db_switch_db_unique_name: "{{ odb.oracle_db_unique_name | default(odb.oracle_db_name) }}"
 
@@ -178,10 +183,18 @@ _oradb_manage_db_switch_registered_home: >-
 _oradb_manage_db_switch_running_home: >-
   {{ _oradb_manage_db_switch_running.stdout | default('') | trim }}
 
+# The instance of a SEHA database runs on one node of the cluster, not necessarily on the primary node
+# => status from the Clusterware (srvctl status database), not from the process list of the host
+_oradb_manage_db_switch_instance_running: >-
+  {{ ('is running on node' in _oradb_manage_db_switch_status.stdout | default(''))
+     if _oradb_manage_db_switch_seha | bool
+     else _oradb_manage_db_switch_running_home | length > 0 }}
+
 # Active ORACLE_HOME: running instance or registered ORACLE_HOME
+# SEHA: registered ORACLE_HOME (the same for all nodes)
 _oradb_manage_db_switch_old_home: >-
   {{ _oradb_manage_db_switch_running_home
-     if _oradb_manage_db_switch_running_home | length > 0
+     if _oradb_manage_db_switch_running_home | length > 0 and not _oradb_manage_db_switch_seha | bool
      else _oradb_manage_db_switch_registered_home }}
 
 # Database is running from or registered with a different ORACLE_HOME

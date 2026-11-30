@@ -7,6 +7,9 @@
 #   failure of a node), the Clusterware starts the database on the other node. Afterwards the
 #   container is started again and the cluster is started (start.yml), the database stays on the
 #   other node.
+# - Out-of-Place Patching (last step): the database is switched from the home of the previous RU (converge)
+#   to the home of the current RU (oracle_seha_home), the alias of local_listener exists in the new home
+#   on every node, datapatch is executed.
 # Every step checks: the instance runs on exactly one node, all PDBs are open (SAVE STATE).
 # The plays run on localhost, the commands are delegated to the nodes (the container of a node is killed).
 - name: Side-Effect - Relocation of the SEHA database
@@ -230,3 +233,78 @@
       vars:
         _seha_via: "{{ _seha_survivor }}"
         _seha_expect: "{{ _seha_survivor }}"
+
+# Out-of-Place Patching: switch of the database from db19prev-seha-se2 (converge, previous RU) to
+# db19curr-seha-se2 (current RU). Both homes are installed on every node (swdb).
+# tnsnames_installed follows oracle_seha_home: the alias of local_listener is created in the new home on every node.
+- name: Side-Effect - Switch ORACLE_HOME of the SEHA database
+  ansible.builtin.import_playbook: opitzconsulting.ansible_oracle.manage_db
+  vars:
+    oracle_seha_home: db19curr-seha-se2
+
+- name: Side-Effect - State after the switch of the ORACLE_HOME
+  hosts: localhost
+  gather_facts: false
+  become: false
+  vars_files:
+    - vars.yml
+  vars:
+    seha_home_key: db19curr-seha-se2
+  tasks:
+    - name: The database runs on one node, PDBs are open, local_listener is registered
+      ansible.builtin.include_tasks: tasks/seha_state.yml
+      vars:
+        _seha_via: "{{ _seha_first }}"
+
+    - name: ORACLE_HOME in the Clusterware
+      ansible.builtin.command:
+        argv: ["{{ _seha_db_home }}/bin/srvctl", config, database, -db, "{{ _seha_db_unique }}"]
+      environment:
+        ORACLE_HOME: "{{ _seha_db_home }}"
+      become: true
+      become_user: oracle
+      delegate_to: "{{ _seha_first }}"
+      register: _seha_cfg
+      changed_when: false
+
+    # /proc/<pid>/exe is readable for root only (setuid binary)
+    - name: ORACLE_HOME of the running instance
+      ansible.builtin.shell: |
+        set -eu
+        pid=$(pgrep -f "^ora_pmon_{{ _seha_db_sid }}$")
+        exe=$(readlink "/proc/${pid}/exe")
+        echo "${exe%/bin/oracle*}"
+      become: true
+      become_user: root
+      delegate_to: "{{ _seha_active }}"
+      register: _seha_running_home
+      changed_when: false
+
+    - name: datapatch of the current RU is applied
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          printf '%s\n' 'set heading off feedback off pagesize 0' \
+            "select count(*) from dba_registry_sqlpatch where status = 'SUCCESS' and description like 'Database Release Update : {{ molecule_ru_19 }}%';" \
+            | sqlplus -s -L / as sysdba | awk '$1 ~ /^[0-9]+$/ {print $1}'
+        executable: /bin/bash
+      environment:
+        ORACLE_HOME: "{{ _seha_db_home }}"
+        ORACLE_SID: "{{ _seha_db_sid }}"
+        PATH: "{{ _seha_db_home }}/bin:/usr/bin:/bin"
+      become: true
+      become_user: oracle
+      delegate_to: "{{ _seha_active }}"
+      register: _seha_sqlpatch
+      changed_when: false
+
+    - name: The database runs from the new ORACLE_HOME and datapatch was executed
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - (_seha_cfg.stdout | regex_findall('(?m)^Oracle home:[ \t]*(.*)$') | first | trim) == _seha_db_home
+          - _seha_running_home.stdout | trim == _seha_db_home
+          - _seha_sqlpatch.stdout | trim | int > 0
+        fail_msg: >-
+          expected ORACLE_HOME {{ _seha_db_home }}, Clusterware: {{ _seha_cfg.stdout | regex_findall('(?m)^Oracle home:[ \t]*(.*)$') }},
+          instance: {{ _seha_running_home.stdout | trim }}, datapatch (RU {{ molecule_ru_19 }}): {{ _seha_sqlpatch.stdout | trim }}

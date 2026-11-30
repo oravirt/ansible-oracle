@@ -85,9 +85,11 @@
     label: >-
       oracle_db_name={{ odb.oracle_db_name | default('') }}
       home={{ odb.home | default('') }}
+  # SEHA: srvctl acts on the cluster => primary node only
   when:
     - oracle_databases is defined
     - odb.state == 'present'
+    - odb.oracle_db_type | default('SI') | upper != 'SEHA' or orasw_meta_primary_node | bool
   tags: switch_home
 
 - name: Create/Modify database

@@ -218,12 +218,13 @@
             | sqlplus -s -L / as sysdba | awk '$1 ~ /^[0-9]+$/ {print $1}'
         executable: /bin/bash
       environment:
-        ORACLE_HOME: "{{ db_homes_config[item.item.home].oracle_home }}"
+        ORACLE_HOME: "{{ _srvctl_config.results[idx].stdout | regex_findall('(?m)^Oracle home:[ \\t]*(.*)$') | first | trim }}"
         ORACLE_SID: "{{ item.item.oracle_db_instance_name | default(item.item.oracle_db_name) }}"
-        PATH: "{{ db_homes_config[item.item.home].oracle_home }}/bin:/usr/bin:/bin"
+        PATH: "{{ _srvctl_config.results[idx].stdout | regex_findall('(?m)^Oracle home:[ \\t]*(.*)$') | first | trim }}/bin:/usr/bin:/bin"
       loop: "{{ _srvctl_status.results }}"
       loop_control:
         label: "{{ item.item.oracle_db_name }}"
+        index_var: idx
       register: _pdbs_closed
       changed_when: false
       failed_when: _pdbs_closed.rc != 0 or _pdbs_closed.stdout | trim | int != 0
@@ -244,6 +245,23 @@
       {{ oracle_databases | selectattr('state', 'equalto', 'present')
          | selectattr('oracle_db_type', 'equalto', 'SEHA') | list }}
   tasks:
+    # ORACLE_HOME of the database in the Clusterware (a switch of the home changes it, inventory = start)
+    - name: ORACLE_HOME of the databases in the Clusterware
+      ansible.builtin.command:
+        argv:
+          - "{{ db_homes_config[item.home].oracle_home }}/bin/srvctl"
+          - config
+          - database
+          - -db
+          - "{{ item.oracle_db_unique_name | default(item.oracle_db_name) }}"
+      environment:
+        ORACLE_HOME: "{{ db_homes_config[item.home].oracle_home }}"
+      loop: "{{ _seha_databases }}"
+      loop_control:
+        label: "{{ item.oracle_db_name }}"
+      register: _seha_cfg
+      changed_when: false
+
     - name: local_listener is defined in init_parameters
       ansible.builtin.assert:
         quiet: true
@@ -263,7 +281,7 @@
           - grep
           - -A4
           - "^{{ _alias | upper }} ="
-          - "{{ db_homes_config[item.home].oracle_home }}/network/admin/tnsnames_ansible.ora"
+          - "{{ _seha_cfg.results[idx].stdout | regex_findall('(?m)^Oracle home:[ \\t]*(.*)$') | first | trim }}/network/admin/tnsnames_ansible.ora"
       vars:
         _alias: >-
           {{ item.init_parameters | selectattr('name', 'equalto', 'local_listener')
@@ -271,6 +289,7 @@
       loop: "{{ _seha_databases }}"
       loop_control:
         label: "{{ item.oracle_db_name }}"
+        index_var: idx
       register: _seha_alias
       changed_when: false
       failed_when: >-
@@ -281,17 +300,18 @@
     - name: tnsping resolves the alias on this node
       ansible.builtin.command:
         argv:
-          - "{{ db_homes_config[item.home].oracle_home }}/bin/tnsping"
+          - "{{ _seha_cfg.results[idx].stdout | regex_findall('(?m)^Oracle home:[ \\t]*(.*)$') | first | trim }}/bin/tnsping"
           - "{{ _alias }}"
       vars:
         _alias: >-
           {{ item.init_parameters | selectattr('name', 'equalto', 'local_listener')
              | map(attribute='value') | first }}
       environment:
-        ORACLE_HOME: "{{ db_homes_config[item.home].oracle_home }}"
+        ORACLE_HOME: "{{ _seha_cfg.results[idx].stdout | regex_findall('(?m)^Oracle home:[ \\t]*(.*)$') | first | trim }}"
       loop: "{{ _seha_databases }}"
       loop_control:
         label: "{{ item.oracle_db_name }}"
+        index_var: idx
       register: _seha_tnsping
       changed_when: false
       # only the resolution is checked, the listener of the VIP may be unreachable (VIP on the other node)
