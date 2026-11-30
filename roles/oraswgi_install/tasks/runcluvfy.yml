@@ -74,6 +74,8 @@
              and _oraswgi_install_cluvfy_stat.results[2].stat.exists }}
       when:
         - _oraswgi_install_cluvfy_stat.results is defined
+        # the stat task is skipped (cluster, gi_ignoreprereq, oracle_sw_copy): the results have no stat
+        - not _oraswgi_install_cluvfy_stat.skipped | default(false) | bool
 
     - name: runcluvfy | Execute cluvfy for Oracle Restart
       ansible.builtin.import_role:
