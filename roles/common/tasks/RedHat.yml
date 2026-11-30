@@ -5,6 +5,13 @@
   tags:
     - epelrepo
   block:
+    # rpm_key needs gpg on the target (ansible-core 2.19: 'Failed to find required executable gpg2').
+    # A minimal OL10 system and the OL10 container image have no gnupg2.
+    - name: Install gnupg2 for the GPG Key of EPEL
+      ansible.builtin.package:
+        name: gnupg2
+        state: present
+
     - name: Install GPG Key for EPEL
       ansible.builtin.rpm_key:
         state: present
