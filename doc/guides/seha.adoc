@@ -181,12 +181,28 @@ Defaults of `group_vars/all` can refer to the home of a Single Instance database
 * `oradb_manage_db` stops, if the database in the Clusterware is not `Type: SINGLE` or the SPFILE is not in ASM.
 * The state of PDBs is saved (`save_state` of the module `oracle_pdb`), they are open again after a relocation.
 
+=== Out-of-place patching of the database home
+
+The binaries of a SEHA database are installed on every node. The new `ORACLE_HOME` is added to `db_homes_installed`
+(installed on every node by `oraswdb_install`), then `oracle_databases[].home` is changed to the new home.
+`oradb_manage_db` (`switch_home.yml`) switches the database in the Clusterware (see link:out_of_place_patching.adoc[Out-of-Place Patching]):
+
+* The switch runs once, on the primary node (`orasw_meta_primary_node`), not on every node.
+* The database is stopped with `srvctl` from the old home, `srvctl modify database -oraclehome` registers the new home for all nodes,
+  `srvctl start database` starts the instance from the new home on the node that was active before.
+* `datapatch` runs on the node with the running instance (`delegate_to`).
+* The new home needs the alias for `local_listener` in its `tnsnames_ansible.ora` on every node: the `tnsnames_installed` entry of the SEHA database must use the new home as well,
+  see <<local_listener>>.
+* The Grid Infrastructure home is not changed. Switching it is described in link:out_of_place_patching.adoc[Out-of-Place Patching].
+
+The molecule scenario `seha` does this as the last step of `side_effect.yml` (home `db19prev-seha-se2` => `db19curr-seha-se2`, one RU newer).
+
 === Limitations
 
 * Tested only with Grid Infrastructure 26ai and Oracle Database 19c SE2 (see above).
 * Oracle Database 26ai is not tested, there is no SE2 home available yet.
 * One SEHA database per scenario is tested.
-* Patching of the ORACLE_HOME of a SEHA database (home on every node) is not tested.
+* Out-of-place patching: only the `ORACLE_HOME` of the SEHA database is switched (tested for 19c SE2), see <<Out-of-place patching of the database home>>. The Grid Infrastructure home is not switched in the scenario `seha`.
 * `storage_type: FS` does not work: datafiles, SPFILE and password file must be reachable from every node.
 * SEHA with Oracle Restart (`HA_CONFIG`) does not exist.
 

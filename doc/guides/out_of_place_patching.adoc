@@ -8,7 +8,7 @@ toc::[]
 
 == Out-of-Place Patching - Switch ORACLE_HOME
 
-IMPORTANT: Out-of-Place Patching is supported for Single Instance primary databases without and with Oracle Restart. +
+IMPORTANT: Out-of-Place Patching is supported for Single Instance primary databases without and with Oracle Restart and for SEHA databases (`oracle_db_type: SEHA`, see link:seha.adoc[SEHA]). +
 The switch of RAC and RAC One Node databases is not supported. +
 The Grid Infrastructure home of Oracle Restart and of Grid Infrastructure (cluster) 26ai can be switched as well,
 see <<Switch of the Grid Infrastructure home (Oracle Restart and cluster)>>. +
@@ -324,7 +324,7 @@ No `stop_processes` needed, because no database is running from the new `ORACLE_
 |`state: absent` in `db_homes_installed`
 |Switch `ORACLE_HOME` of database
 |`oradb_manage_db` (`switch_home.yml`)
-|Change of `oracle_databases[].home`. Single Instance without and with Oracle Restart, not Grid Infrastructure (cluster).
+|Change of `oracle_databases[].home`. Single Instance without and with Oracle Restart, SEHA (once on the primary node, `srvctl` registers the home for all nodes, `datapatch` on the node with the instance), not RAC and RAC One Node.
 Stop from old `ORACLE_HOME`, copy of SPFile/PFile/password file (when the location differs), change of `/etc/oratab`,
 start from new `ORACLE_HOME`, `datapatch`.
 Oracle Restart: stop/start with `srvctl`, `srvctl modify database -oraclehome` (and `-spfile`/`-pwfile`, when copied),
