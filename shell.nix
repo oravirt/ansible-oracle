@@ -20,41 +20,33 @@ pkgs.mkShell {
   ];
 
   shellHook = ''
-    venv_dir=.venv/ansible-doctor
-    if [ ! -d $venv_dir ]; then
-      python -m venv $venv_dir
-      $venv_dir/bin/pip install --upgrade pip
-      $venv_dir/bin/pip --require-virtualenv  install -r tools/dev/requirements_doctor.txt
-    fi
+    # (Re)create a venv when it is missing or when the requirements file or
+    # the Python interpreter (nix store path) changed since the last install.
+    # The checksum is written only after a successful pip install, so a failed
+    # install is retried on the next nix-shell start.
+    setup_venv() {
+      local venv_dir=$1 req_file=$2
+      local stamp=$venv_dir/.requirements.sha256
+      local want
+      want=$( { sha256sum "$req_file"; readlink -f "$(command -v python)"; } | sha256sum | cut -d' ' -f1)
+      if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$want" ]; then
+        return 0
+      fi
+      echo "setup_venv: (re)creating $venv_dir from $req_file"
+      rm -rf "$venv_dir"
+      python -m venv "$venv_dir" \
+        && "$venv_dir/bin/pip" install --upgrade pip \
+        && "$venv_dir/bin/pip" --require-virtualenv install -r "$req_file" \
+        && echo "$want" > "$stamp"
+    }
 
-    venv_dir=.venv/antsibull
-    if [ ! -d $venv_dir ]; then
-      python -m venv $venv_dir
-      $venv_dir/bin/pip install --upgrade pip
-      $venv_dir/bin/pip --require-virtualenv  install -r tools/dev/requirements_antsibull.txt
-    fi
-
-    venv_dir=.venv/ansible-2.16
-    if [ ! -d $venv_dir ]; then
-      python -m venv $venv_dir
-      $venv_dir/bin/pip install --upgrade pip
-      $venv_dir/bin/pip --require-virtualenv  install -r tools/dev/requirements_dev_2.16.txt
-    fi
-
-    venv_dir=.venv/ansible-2.19
-    if [ ! -d $venv_dir ]; then
-      python -m venv $venv_dir
-      $venv_dir/bin/pip install --upgrade pip
-      $venv_dir/bin/pip --require-virtualenv  install -r tools/dev/requirements_dev_2.19.txt
-    fi
-
+    setup_venv .venv/ansible-doctor tools/dev/requirements_doctor.txt
+    setup_venv .venv/antsibull      tools/dev/requirements_antsibull.txt
+    setup_venv .venv/ansible-2.16   tools/dev/requirements_dev_2.16.txt
+    setup_venv .venv/ansible-2.19   tools/dev/requirements_dev_2.19.txt
     # 1st .venv dir for ansible-navigator etc.
-    venv_dir=.venv/ansible-oracle
-    if [ ! -d $venv_dir ]; then
-      python -m venv $venv_dir
-      $venv_dir/bin/pip install --upgrade pip
-      $venv_dir/bin/pip --require-virtualenv  install -r tools/dev/requirements_dev.txt
-    fi
-    . $venv_dir/bin/activate
+    setup_venv .venv/ansible-oracle tools/dev/requirements_dev.txt
+    . .venv/ansible-oracle/bin/activate
+    unset -f setup_venv
   '';
 }
