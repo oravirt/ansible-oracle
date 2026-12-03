@@ -573,7 +573,9 @@ Remove `gold_image` from the entry, when the gold image should be controlled fro
   Their content depends on the requirements sent by AutoUpgrade (e.g. release update, patch list, one-off patches,
   `gold_image` `YES` or `ALL`). Each download can therefore result in an individual image.
 - *Filename:* Because each gold image can be individual, AutoUpgrade generates a new filename for each download.
-  The filename contains a timestamp (`db_goldimage_<release>_<update>_<timestamp>.zip`). It cannot be changed.
+  The filename contains a timestamp (`db_goldimage_<release>_<update>_<timestamp>.zip`).
+  AutoUpgrade has no parameter for the filename - the role renames the file after the download
+  (`autoupgrade_download_gold_image_rename`).
 - *Repeated downloads:* Because of the new filename, AutoUpgrade cannot detect an existing gold image.
   It downloads the gold image again in each execution with `AUTO`, `YES` or `ALL`. +
   Recommendation: `autoupgrade_download_gold_image: "NO"` in the inventory and a gold image only in dedicated runs.
@@ -635,4 +637,6 @@ AutoUpgrade writes `patches_info.json` into `autoupgrade_download_dir`.
 - An explicit entry in `autoupgrade_download_patches` and the derived entry from `db_homes_installed` /
   `oracle_sw_patches` for the same release create two sections in the config file.
   Set `autoupgrade_download_use_oracle_sw_patches: false`, when only `autoupgrade_download_patches` should be used.
-- The filename of a downloaded gold image cannot be changed. Gold images are downloaded again in each execution.
+- AutoUpgrade has no parameter for the filename of a downloaded gold image.
+  The rename of the role (`autoupgrade_download_gold_image_rename`) creates a symlink with the original filename,
+  which needs a filesystem with symlinks (not possible e.g. on a Windows mount in WSL).

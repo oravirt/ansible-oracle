@@ -1,0 +1,20 @@
+---
+# Gold images for all other molecule scenarios
+# (db_homes_config imagename and oracle_install_image_gi in shared_config/inventory).
+# The names are created by the role autoupgrade (autoupgrade_download_gold_image_rename)
+# with the default prefixes db_home_ and gi_goldimage_.
+#
+# The images are downloaded into the container (autoupgrade_download_dir), renamed by the role
+# and copied to molecule_gold_image_dir (/vagrant = MOLECULE_SW_DIR).
+# The role creates a symlink with the original filename - this works in the container only,
+# the Windows mount of /vagrant has no symlinks.
+# Only gold images missing in /vagrant are requested: AutoUpgrade cannot detect an existing
+# gold image (timestamp in the filename) and would download all images again.
+molecule_gold_image_dir: /vagrant
+molecule_gold_images:
+  - {name: "db_home_{{ molecule_ru_19_prev }}.zip", target_version: 19, patch: "RU:{{ molecule_ru_19_prev }},OPATCH"}
+  - {name: "db_home_{{ molecule_ru_19 }}.zip", target_version: 19, patch: "RU:{{ molecule_ru_19 }},OPATCH"}
+  - {name: "db_home_{{ molecule_ru_26_prev_short }}.zip", target_version: 26, patch: "RU:{{ molecule_ru_26_prev }},OPATCH"}
+  - {name: "db_home_{{ molecule_ru_26_short }}.zip", target_version: 26, patch: "RU:{{ molecule_ru_26 }},OPATCH"}
+  - {name: "gi_goldimage_{{ molecule_ru_26_prev_gi }}.zip", target_version: 26, patch: "GI:{{ molecule_ru_26_prev }}"}
+  - {name: "gi_goldimage_{{ molecule_ru_26_gi }}.zip", target_version: 26, patch: "GI:{{ molecule_ru_26 }}"}

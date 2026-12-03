@@ -72,3 +72,27 @@
         fail_msg: >-
           No successful CONNECT of AutoUpgrade to updates.oracle.com and aru-akam.oracle.com
           by user {{ download_proxy_username }} in /var/log/squid/access.log of {{ inventory_hostname }}.
+
+- name: Verify - gold images for the other scenarios
+  hosts: dbservers
+  gather_facts: false
+  vars_files:
+    - gold_images.yml
+  tasks:
+    - name: Check gold images in {{ molecule_gold_image_dir }}
+      ansible.builtin.stat:
+        path: "{{ molecule_gold_image_dir }}/{{ item.name }}"
+        get_checksum: false
+      loop: "{{ molecule_gold_images }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: _verify_gold_images
+
+    - name: Assert gold images in {{ molecule_gold_image_dir }}
+      ansible.builtin.assert:
+        that:
+          - _verify_gold_images.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: >-
+          Missing in {{ molecule_gold_image_dir }} (MOLECULE_SW_DIR):
+          {{ _verify_gold_images.results | rejectattr('stat.exists') | map(attribute='item.name') | list }}
+        success_msg: "{{ molecule_gold_images | map(attribute='name') | list }}"
