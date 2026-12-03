@@ -795,7 +795,8 @@ Both are set in `extensions/molecule/shared_config/inventory/group_vars/all/orac
 * Out-of-Place Patching tests (`dbfs-sh`, `has-ol9`, `rac`) install RU-1 in the converge and switch to the current RU in `side_effect.yml`.
 * All 4 variables are updated in one branch `pr/renovate/oracle-ru-molecule`.
 * Manual steps after an update (listed in the Pull-Request as well):
-  create the gold images for the new RUs and update the RU patches in `oracle_sw_patches`.
+  download the gold images for the new RUs with `task download` (scenario `download`, see <<molecule-gold-images>>)
+  and update the RU patches in `oracle_sw_patches`.
   renovate does not know patch ids and file names of the RUs.
 * Keep the comment `# renovate: datasource=... depName=...` directly above the variable.
 
@@ -923,7 +924,7 @@ The following scenarios are existing in the `ansible-oracle profect.
 | dbfs-ol10 | Same as `dbfs` on OL10: Oracle AI Database 26ai with module tests. Requires installation media in /vagrant on local host.
 | dataguard | Data Guard on OL10 with Oracle AI Database 26ai: 2 containers `dataguard-1` (primary) and `dataguard-2` (standby created by `oradb_standby`), broker configuration `DG1`. Side-effect: switchover tests, see <<dataguard-tests>>. Requires installation media in /vagrant on local host.
 | default | Stage for testing common and orahost roles with different Distributions.
-| download | Download Patches from support.oracle.com for dbfs stage.
+| download | Download of the gold images for all other scenarios into /vagrant (only missing ones, see <<molecule-gold-images>>) and test of the patch download with AutoUpgrade through a proxy with authentication.
 | golden | Create Golden-Image for installation from dbfs.
 | ahf | AHF Fleet Insights with repository in a container with Oracle Database Free and AHF registered as client: 2 containers `ahf` and `ahf-db`, network `molecule-ahf`. Requires a MOS login (downloads) and `AHFFI-LINUX_v*.zip`, see <<ahf-tests>>.
 | seha | Oracle Standard Edition High Availability (SEHA), step 1: Grid Infrastructure 26ai as 2 node cluster (`seha-1`, `seha-2`), ASM disks as loop devices like in `rac`. Own networks and volume, runs in parallel to `rac`. Step 2: SE2 19c home on every node and the SEHA database `SEHADB` (`oracle_db_type: SEHA`). `local_listener` with an alias per node (VIP). Side-effect: relocation and failover of the database (`docker kill` of the node with the instance) and out-of-place patching of the SE2 home as last step. `task start S=seha` starts the cluster after a restart of WSL/docker. Requires installation media in /vagrant on local host.
@@ -931,7 +932,9 @@ The following scenarios are existing in the `ansible-oracle profect.
 
 === Directory for installation media and patches
 
-The scenarios `dbfs`, `dbfs-ol9`, `dbfs-ol10`, `dataguard`, `download`, `golden` and `ahf` mount a local directory as `/vagrant` into the container.
+The scenarios `dbfs`, `dbfs-ol9`, `dbfs-ol10`, `dbfs-sh`, `dataguard`, `has-ol9`, `rac`, `seha`, `upgrade`, `download`, `golden` and `ahf`
+mount a local directory as `/vagrant` into the container.
+The mount is read only, except in the scenario `download` (writes the gold images).
 The local directory must be defined by `MOLECULE_SW_DIR`, there is no default. The path inside the container is always `/vagrant`.
 
 .Set the directory as environment variable
@@ -999,9 +1002,33 @@ cd extensions
 molecule test
 ----
 
-=== Download Patches for `dbfs` stage
+[[molecule-gold-images]]
+=== Download gold images and patches with scenario `download`
 
-IMPORTANT: Make sure that /vagrant has enough free space for installation media and patches.
+IMPORTANT: Make sure that /vagrant has enough free space for installation media and patches. +
+A gold image has ~5 GB. The first download can take some hours, when Oracle has to build a gold image.
+
+The scenario `download` downloads the gold images for all other scenarios with AutoUpgrade
+(`gold_image=ALL`) into `MOLECULE_SW_DIR`:
+
+[options="header"]
+|=======================
+|Gold image |Used for
+|`db_home_<molecule_ru_19_prev>.zip`, `db_home_<molecule_ru_19>.zip` | RDBMS 19c, e.g. `db_home_19.32.zip`, `db_home_19.33.zip`
+|`db_home_<molecule_ru_26_prev_short>.zip`, `db_home_<molecule_ru_26_short>.zip` | RDBMS 26ai, e.g. `db_home_26.03.zip`, `db_home_26.04.zip`
+|`gi_goldimage_<molecule_ru_26_prev_gi>.zip`, `gi_goldimage_<molecule_ru_26_gi>.zip` | Grid Infrastructure / Oracle Restart 26ai, e.g. `gi_goldimage_26_03.zip`
+|=======================
+
+The list is defined in `extensions/molecule/download/gold_images.yml` and follows the RU variables in `oracle_ru.yml`.
+
+* Only gold images missing in /vagrant are requested.
+  AutoUpgrade cannot detect an existing gold image, because its filename contains a timestamp.
+  Delete a gold image in /vagrant to download it again.
+* The images are downloaded into the container (`/u01/stage`), renamed by the role `autoupgrade`
+  (`autoupgrade_download_gold_image_rename`) and copied to /vagrant.
+  The role creates a symlink with the original filename. The Windows mount of /vagrant (WSL) has no symlinks,
+  therefore the download is not done directly into /vagrant.
+* `verify.yml` fails, when a gold image is missing in /vagrant.
 
 .set environment variables for support.oracle.com login
 ----
@@ -1022,8 +1049,10 @@ Restrict the access to the file with `chmod 600 extensions/.env`.
 .Start download
 ----
 cd extensions
-tools/molecule.sh test -s download
+task download
 ----
+
+`task download` executes `tools/molecule.sh test -s download`.
 
 `molecule test` does the full test of the scenario.
 

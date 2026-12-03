@@ -6,6 +6,7 @@
   any_errors_fatal: true
   vars_files:
     - proxy_vars.yml
+    - gold_images.yml
   vars:
     # mandatory proxy: download has no route to the internet (molecule.yml)
     # credentials are added to the URL by the role (autoupgrade_proxy_username/password)
@@ -23,6 +24,8 @@
     # /vagrant is a mount from the host (e.g. WSL /mnt/d) owned by another uid
     # => chmod as oracle_user is not permitted there. Download into the container.
     autoupgrade_download_dir: /u01/stage
+    # gold images for all other scenarios: gold_images.yml
+    autoupgrade_download_gold_image_rename: true
   tasks:
     # - debug: var=oracle_sw_patches
     - name: Assert credentials
@@ -90,7 +93,72 @@
         name: opitzconsulting.ansible_oracle.autoupgrade
         tasks_from: install.yml
 
+    - name: Check gold images in {{ molecule_gold_image_dir }}
+      ansible.builtin.stat:
+        path: "{{ molecule_gold_image_dir }}/{{ item.name }}"
+        get_checksum: false
+      loop: "{{ molecule_gold_images }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: _molecule_gold_image_stat
+
+    # patches from group_vars (proxy/download test) + missing gold images
+    - name: Add missing gold images to the download
+      ansible.builtin.set_fact:
+        _molecule_gold_images_missing: "{{ _missing }}"
+        autoupgrade_download_patches: >-
+          {{ autoupgrade_download_patches
+             + (_missing | map('dict2items') | map('rejectattr', 'key', 'equalto', 'name')
+                | map('items2dict') | map('combine', {'gold_image': 'ALL'}) | list) }}
+      vars:
+        _missing: >-
+          {{ _molecule_gold_image_stat.results | rejectattr('stat.exists') | map(attribute='item') | list }}
+
+    - name: Show missing gold images
+      ansible.builtin.debug:
+        msg: "{{ _molecule_gold_images_missing | map(attribute='name') | list or 'none' }}"
+
     - name: Download patches
       ansible.builtin.import_role:
         name: opitzconsulting.ansible_oracle.autoupgrade
         tasks_from: download_patches.yml
+
+    - name: Check downloaded gold images in {{ autoupgrade_download_dir }}
+      ansible.builtin.stat:
+        path: "{{ autoupgrade_download_dir }}/{{ item.name }}"
+        get_checksum: false
+      loop: "{{ _molecule_gold_images_missing }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: _molecule_gold_image_downloaded
+
+    - name: Assert downloaded gold images
+      ansible.builtin.assert:
+        quiet: true
+        that:
+          - _molecule_gold_image_downloaded.results | rejectattr('stat.exists') | list | length == 0
+        fail_msg: >-
+          Gold images not downloaded or not renamed by AutoUpgrade:
+          {{ _molecule_gold_image_downloaded.results | rejectattr('stat.exists') | map(attribute='item.name') | list }}.
+          See 'Show result' of the download and patches_info.json in {{ autoupgrade_download_dir }}.
+
+    # cp + mv: no chown/chmod on the Windows mount, no incomplete file under the final name
+    - name: Copy gold images to {{ molecule_gold_image_dir }}
+      ansible.builtin.shell: |
+        set -eu
+        cp --no-preserve=all "{{ autoupgrade_download_dir }}/{{ item.name }}" "{{ molecule_gold_image_dir }}/{{ item.name }}.tmp"
+        mv "{{ molecule_gold_image_dir }}/{{ item.name }}.tmp" "{{ molecule_gold_image_dir }}/{{ item.name }}"
+      args:
+        creates: "{{ molecule_gold_image_dir }}/{{ item.name }}"
+      loop: "{{ _molecule_gold_images_missing }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    # disk space in the container
+    - name: Remove gold images in {{ autoupgrade_download_dir }}
+      ansible.builtin.file:
+        path: "{{ autoupgrade_download_dir }}/{{ item.name }}"
+        state: absent
+      loop: "{{ _molecule_gold_images_missing }}"
+      loop_control:
+        label: "{{ item.name }}"
