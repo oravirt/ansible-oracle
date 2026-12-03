@@ -118,10 +118,14 @@
       ansible.builtin.debug:
         msg: "{{ _molecule_gold_images_missing | map(attribute='name') | list or 'none' }}"
 
+    # The config file contains the missing gold images only
+    # => it changes by design after the first converge (images are in /vagrant now)
     - name: Download patches
       ansible.builtin.import_role:
         name: opitzconsulting.ansible_oracle.autoupgrade
         tasks_from: download_patches.yml
+      tags:
+        - molecule-idempotence-notest
 
     - name: Check downloaded gold images in {{ autoupgrade_download_dir }}
       ansible.builtin.stat:
