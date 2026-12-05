@@ -24,6 +24,9 @@
 #    the parameter from the spfile and open all PDBs.
 # Restart: srvctl stop/start with Oracle Restart or Grid Infrastructure, otherwise
 # sqlplus (shutdown immediate, startup).
+# RAC: oracle_db stops and starts the whole database (srvctl stop/start database), so
+# all instances of srvctl config database are open after each restart
+# (check rac_all_instances).
 # The database is not available during both restarts, the block takes some minutes.
 - name: oradb_manage_parameters | variables
   ansible.builtin.set_fact:
@@ -447,6 +450,23 @@
     _mpr_dbu: "{{ (mt_sql_value | split('|'))[1] }}"
     _mpr_par: sec_max_failed_login_attempts
 
+# RAC: configured instances ("Database instances: A,B") => expected number of open instances
+# after a restart. Single Instance / Oracle Restart: 1 instance.
+- name: oradb_manage_parameters | restart | RAC, configured instances
+  ansible.builtin.command:
+    argv: ["{{ mt_oracle_home }}/bin/srvctl", config, database, -d, "{{ _mpr_dbu }}"]
+  register: _mpr_srvctl
+  changed_when: false
+  when: _mpr_rac | bool
+
+- name: oradb_manage_parameters | restart | expected open instances
+  ansible.builtin.set_fact:
+    _mpr_instances: >-
+      {{ (((_mpr_srvctl.stdout_lines | default([]) | select('match', '^Database instances:') | list
+            | first | default('')).split(':')[1:] | join(':')).split(',')
+           | map('trim') | select | list | length)
+         if (_mpr_rac | bool) else 1 }}
+
 - name: oradb_manage_parameters | restart | original value
   ansible.builtin.include_tasks: _sql.yml
   vars:
@@ -504,6 +524,14 @@
         mt_sql_expect: "{{ _mpr_new }}|{{ _mpr_new }}"
         mt_sql_id: oradb_manage_parameters.restart.spfile_static_sql
 
+    # RAC: the restart starts all instances, not only the instance of the node
+    - name: oradb_manage_parameters | restart | all instances open
+      ansible.builtin.include_tasks: _sql.yml
+      vars:
+        mt_sql: "select count(*) from gv$instance where status = 'OPEN';"
+        mt_sql_expect: "{{ _mpr_instances }}"
+        mt_sql_id: oradb_manage_parameters.restart.rac_all_instances
+
   always:
     - name: oradb_manage_parameters | restart | memory value before the cleanup
       ansible.builtin.include_tasks: _sql.yml
@@ -526,6 +554,14 @@
       ansible.builtin.include_tasks: _sql.yml
       vars:
         mt_sql: "{{ _mpr_reset_sql }}"
+
+    # RAC: the cleanup restart starts all instances as well
+    - name: oradb_manage_parameters | restart | cleanup, all instances open
+      ansible.builtin.include_tasks: _sql.yml
+      vars:
+        mt_sql: "select count(*) from gv$instance where status = 'OPEN';"
+        mt_sql_expect: "{{ _mpr_instances }}"
+        mt_sql_id: oradb_manage_parameters.restart.rac_all_instances_cleanup
 
     # the PDBs are open after the restart (open all, a PDB without saved state stays mounted)
     - name: oradb_manage_parameters | restart | open all PDBs
