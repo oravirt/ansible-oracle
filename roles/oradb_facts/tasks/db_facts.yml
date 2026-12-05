@@ -4,13 +4,16 @@
   block:
     - name: Gather Facts from Database (rescue failures in later task)
       opitzconsulting.ansible_oracle.oracle_facts:
+        client_mode: "{{ _orasw_meta_db_module_client_mode }}"
         hostname: "{{ oracle_hostname }}"
         port: "{{ _listener_port_cdb }}"
         service_name: "{{ _db_service_name }}"
         user: "{{ db_user }}"
         password: "{{ _db_password_cdb }}"
         mode: sysdba
-      environment: "{{ _oracle_env }}"
+      environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+      delegate_to: "{{ _orasw_meta_db_module_host }}"
+      become: "{{ not _orasw_meta_db_module_delegated | bool }}"
       register: dbfactsreg
       vars:
         # set db_user for _db_password_cdb

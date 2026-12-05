@@ -5,6 +5,7 @@
 import re
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.opitzconsulting.ansible_oracle.plugins.module_utils.oracledb_connect import (  # noqa: E501
+    ORACLEDB_CLIENT_MODE_SPEC,
     oracledb,
     oracledb_connect,
 )
@@ -46,6 +47,8 @@ description:
     - In check mode the module only connects to LDAP and the database and returns
       changed=false. No changes are predicted.
 version_added: "2.2.0"
+extends_documentation_fragment:
+    - opitzconsulting.ansible_oracle.oracledb_client_mode
 options:
     hostname:
         description:
@@ -345,6 +348,7 @@ def main():
             service_name=dict(required=True),
             user=dict(required=False),
             password=dict(required=False, no_log=True),
+            **ORACLEDB_CLIENT_MODE_SPEC,
             mode=dict(default='normal', choices=["normal", "sysdba"]),
             user_default_tablespace=dict(default='USERS'),
             user_quota_on_default_tbs_mb=dict(

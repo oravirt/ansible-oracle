@@ -11,6 +11,7 @@
 
     - name: manage pdb(s)
       opitzconsulting.ansible_oracle.oracle_pdb:
+        client_mode: "{{ _orasw_meta_db_module_client_mode }}"
         name: "{{ odb[1].pdb_name }}"
         sourcedb: "{{ odb[1].cdb }}"
         datafile_dest: "{{ odb[1].datafile_dest | default(omit) }}"
@@ -24,11 +25,12 @@
         service_name: "{{ odb[0].oracle_db_unique_name | default(odb[0].oracle_db_name) }}"
         port: "{{ listener_port_template }}"
         state: "{{ odb[1].state | default(omit) }}"
-      environment: "{{ _oracle_env }}"
+      environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+      delegate_to: "{{ _orasw_meta_db_module_host }}"
       with_nested:
         - "{{ oracle_databases }}"
         - "{{ oracle_pdbs | default([]) }}"
-      become: true
+      become: "{{ not _orasw_meta_db_module_delegated | bool }}"
       become_user: "{{ oracle_user }}"
       loop_control:
         label: >-

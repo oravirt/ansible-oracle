@@ -1,0 +1,113 @@
+:toc:
+:toc-placement!:
+:toclevels: 3
+toc::[]
+
+:sectnums:
+:sectnumlevels: 3
+
+== Database modules on the Ansible controller
+
+By default, the database modules of ansible-oracle run on the database server.
+They use python-oracledb in thick mode with the Oracle Client libraries of `ORACLE_HOME`, so the role `pyoracledb` installs python-oracledb on every database server.
+Exception: `oracle_db` executes its SQL with `sqlplus` of `ORACLE_HOME` and needs no python-oracledb.
+
+Optionally, the modules that only need a SQL connection can run on another host, e.g. the Ansible controller.
+They connect to the listener over the network and use python-oracledb in thin mode, which needs no Oracle Client libraries.
+This is an option, the default is unchanged.
+
+=== When to use it
+
+* python-oracledb shall not be installed on the database servers, e.g. because of a security policy or because the servers have no access to the Python package index.
+* The databases already exist and are managed with the roles `oradb_manage_*` only (users, grants, tablespaces, ...).
+
+=== Thin mode
+
+The module option `client_mode` (default `thick`) selects the mode of python-oracledb.
+`client_mode: thin`:
+
+* connects to Oracle Database 12.1 and later (ansible-oracle supports 19c and later),
+* needs a user and password, a connection with an Oracle wallet (`/@<alias>`) is not supported,
+* does not support Native Network Encryption: `SQLNET.ENCRYPTION_SERVER=required` in `sqlnet.ora` of the database server fails, use TLS instead,
+* ignores most settings of `sqlnet.ora`,
+* supports `mode: sysdba` (and `sysasm` for `oracle_asmdg`) over the network with a password file.
+
+=== Configuration
+
+[source,yaml]
+----
+orasw_meta_db_module_host: localhost
+----
+
+With `orasw_meta_db_module_host` set, the roles delegate the tasks of the SQL modules to this host (`delegate_to`) and set `client_mode: thin`.
+The tasks run without `become` and without the environment of `ORACLE_HOME`.
+
+Requirements on `orasw_meta_db_module_host`:
+
+* python-oracledb is installed for the Python of Ansible on this host, e.g. `pip install oracledb` in the virtualenv of Ansible.
+For another host than `localhost`, python-oracledb must be installed for its `ansible_python_interpreter`.
+* `oracle_hostname` (default `ansible_fqdn` of the database server) can be resolved and the listener port (default 1521) is reachable from this host.
+Set `oracle_hostname` to an IP address or the SCAN if the FQDN of the database server can't be resolved.
+
+=== Roles and modules
+
+.Delegated with `orasw_meta_db_module_host`
+[cols="1,1",options="header"]
+|===
+|Role |Module
+
+|oradb_facts |oracle_facts
+|oradb_manage_users |oracle_user
+|oradb_manage_grants |oracle_grants
+|oradb_manage_roles |oracle_role
+|oradb_manage_profiles |oracle_profile
+|oradb_manage_parameters |oracle_parameter (the restart with oracle_db runs on the database server)
+|oradb_manage_tablespace |oracle_tablespace
+|oradb_manage_redo |oracle_redo
+|oradb_manage_pdb |oracle_pdb
+|oradb_manage_statspack |oracle_job (the statspack scripts run with sqlplus on the database server)
+|oradb_manage_services |oracle_services, without Grid Infrastructure only (`oracle_install_option_gi: ''`).
+With Grid Infrastructure the module uses `srvctl` on the database server.
+|===
+
+.Not delegated
+[cols="1,2",options="header"]
+|===
+|Module |Reason
+
+|oracle_db (oradb_manage_db, oradb_datapatch, restart in oradb_manage_parameters)
+|calls `dbca`, `srvctl` and `sqlplus` of `ORACLE_HOME` on the database server, but needs no python-oracledb
+|oracle_asmdg (oraasm_manage_diskgroups)
+|calls `srvctl` in a cluster and needs python-oracledb on the database server
+|oracle_sqldba, oracle_opatch, oracle_datapatch, oracle_crs_listener, oracle_gi_facts
+|run programs of `ORACLE_HOME` (sqlplus, opatch, datapatch, srvctl, crsctl), but need no python-oracledb
+|===
+
+=== Can the role pyoracledb be skipped?
+
+`pyoracledb_install: false` is possible for database servers with `orasw_meta_db_module_host` set, on which the role `oraasm_manage_diskgroups` does not run.
+This role uses `oracle_asmdg` on the database server, which still needs python-oracledb.
+
+`oracle_db` (roles `oradb_manage_db`, `oradb_datapatch` and the restart in `oradb_manage_parameters`) runs on the database server, but executes its SQL with `sqlplus` of `ORACLE_HOME` and needs no python-oracledb.
+
+=== Own playbooks
+
+The modules can be delegated in own playbooks the same way:
+
+[source,yaml]
+----
+- name: Manage a user from the Ansible controller
+  opitzconsulting.ansible_oracle.oracle_user:
+    client_mode: thin
+    hostname: db1.example.com
+    port: 1521
+    service_name: orclpdb
+    user: system
+    password: "{{ system_password }}"
+    schema: app_user
+    schema_password: "{{ app_user_password }}"
+  delegate_to: localhost
+  become: false
+----
+
+NOTE: `oracle_sql` with `script` reads the script file on the host that runs the module, i.e. on the Ansible controller when delegated.

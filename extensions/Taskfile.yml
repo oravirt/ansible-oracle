@@ -6,6 +6,7 @@
 #   task module-test M=oracle_user,oracle_role L=cx_oracle
 #   task module-test M=oracle_user C=false   (without reinstalling the collection)
 #   task module-test S=has-ol9 M=oracle_asmdg
+#   task module-test M=oracle_user T=thin   (option client_mode=thin of the modules)
 #   task login S=default H=ol9
 #   task exec H=dbfs-ol9 U=oracle
 #   task regression:final J=6   (regression tests with report, see Taskfile.regression.yml)
@@ -104,13 +105,15 @@ tasks:
   module-test:
     desc: >-
       Module tests (S=dbfs|dbfs-ol10|has-ol9, default dbfs, M=<module>[,<module>...],
-      L=<label for result file>, C=false: do not reinstall the collection)
+      L=<label for result file>, C=false: do not reinstall the collection,
+      T=thin: option client_mode=thin of the modules)
     dir: "{{.TASKFILE_DIR}}"
     deps:
       - _check-sw-dir
     env:
       MODULE_TESTS: '{{.M}}'
       MODULE_TESTS_LABEL: '{{.L}}'
+      MODULE_TESTS_CLIENT_MODE: '{{.T}}'
     cmds:
       # side-effect does not install the collection => install the current code
       # C=false skips the installation (go-task 3.45 has no if: for commands)

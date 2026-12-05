@@ -8,6 +8,12 @@
 # Every step runs the role twice: changed, then ok (idempotence).
 # The parameter optimizer_index_cost_adj is removed from the spfile (all SIDs) and reset in
 # memory at the beginning and at the end.
+# Last block (restart): restart_spparameter_changed: true, the role bounces the database with
+# oracle_db after a change of the static parameter sec_max_failed_login_attempts in the spfile.
+# The database is restarted 2 times (change and cleanup).
+# - Oracle Restart / Grid Infrastructure: srvctl stop/start, without Grid Infrastructure: sqlplus
+# - RAC: oracle_db stops and starts the whole database (srvctl stop/start database) => all
+#   instances of srvctl config database are open after each restart (check rac_all_instances)
 - name: oradb_manage_parameters | variables
   ansible.builtin.set_fact:
     _mp_par: optimizer_index_cost_adj
@@ -410,3 +416,158 @@
       vars:
         mt_sql_container: "{{ mt_pdb }}"
         mt_sql: "{{ _mp_cleanup_sql }}"
+
+# ------------------------------------------------ restart of the database (restart_spparameter_changed)
+# sec_max_failed_login_attempts: static (ISSYS_MODIFIABLE = FALSE, checked below), only the spfile can
+# be changed, the value is active after the restart. Harmless (limit for failed logins per
+# connection, no influence on the start of the database), not set by the roles of the collection.
+# The cleanup restarts the database with the original value again, because a reset of the spfile entry
+# is not seen as difference between spfile and memory (oracle_db compares only specified values).
+- name: oradb_manage_parameters | restart | instance data
+  ansible.builtin.include_tasks: _sql.yml
+  vars:
+    mt_sql: >-
+      select parallel || '|' || (select value from v$parameter where name = 'db_unique_name')
+      from v$instance;
+
+- name: oradb_manage_parameters | restart | memory value of the static parameter
+  ansible.builtin.set_fact:
+    _mpr_rac: "{{ (mt_sql_value | split('|'))[0] == 'YES' }}"
+    _mpr_dbu: "{{ (mt_sql_value | split('|'))[1] }}"
+    _mpr_par: sec_max_failed_login_attempts
+
+# RAC: configured instances ("Database instances: A,B") => expected number of open instances
+# after a restart. Single Instance / Oracle Restart: 1 instance.
+- name: oradb_manage_parameters | restart | RAC, configured instances
+  ansible.builtin.command:
+    argv: ["{{ mt_oracle_home }}/bin/srvctl", config, database, -d, "{{ _mpr_dbu }}"]
+  register: _mpr_srvctl
+  changed_when: false
+  when: _mpr_rac | bool
+
+- name: oradb_manage_parameters | restart | expected open instances
+  ansible.builtin.set_fact:
+    _mpr_instances: >-
+      {{ (((_mpr_srvctl.stdout_lines | default([]) | select('match', '^Database instances:') | list
+            | first | default('')).split(':')[1:] | join(':')).split(',')
+           | map('trim') | select | list | length)
+         if (_mpr_rac | bool) else 1 }}
+
+- name: oradb_manage_parameters | restart | original value
+  ansible.builtin.include_tasks: _sql.yml
+  vars:
+    mt_sql: "select value from v$parameter where name = '{{ _mpr_par }}';"
+
+- name: oradb_manage_parameters | restart | values
+  ansible.builtin.set_fact:
+    _mpr_orig: "{{ mt_sql_value | string }}"
+    _mpr_new: "{{ '7' if (mt_sql_value | string) != '7' else '8' }}"
+    # remove the parameter from the spfile (all SIDs), the memory of a static parameter is not changed
+    _mpr_reset_sql: |
+      begin
+        for r in (select sid from v$spparameter
+                  where name = '{{ _mpr_par }}' and isspecified = 'TRUE') loop
+          execute immediate 'alter system reset {{ _mpr_par }} scope=spfile sid='''
+                            || r.sid || '''';
+        end loop;
+      end;
+      /
+
+- name: oradb_manage_parameters | restart | tests
+  block:
+    - name: oradb_manage_parameters | restart | the parameter is static
+      ansible.builtin.include_tasks: _sql.yml
+      vars:
+        mt_sql: "select issys_modifiable from v$parameter where name = '{{ _mpr_par }}';"
+        mt_sql_expect: "FALSE"
+        mt_sql_id: oradb_manage_parameters.restart.static_sql
+
+    # changed: the spfile entry and the restart, ok: nothing to do (memory equals spfile => no restart)
+    - name: oradb_manage_parameters | restart | spfile, static parameter
+      ansible.builtin.include_tasks: oradb_manage_parameters_run.yml
+      vars:
+        _mp_id: "oradb_manage_parameters.restart.{{ _mp_step.id }}"
+        _mp_expect: "{{ _mp_step.expect }}"
+        _mp_restart: true
+        _mp_restart_expect: "{{ _mp_step.expect }}"
+        _mp_cdb:
+          - {name: "{{ _mpr_par }}", value: "{{ _mpr_new }}", scope: spfile, state: present, sid: "*"}
+      loop:
+        - {id: spfile_static, expect: changed}
+        - {id: spfile_static_idempotent, expect: ok}
+      loop_control:
+        loop_var: _mp_step
+
+    # the new value in memory proves the restart
+    - name: oradb_manage_parameters | restart | verify spfile and memory
+      ansible.builtin.include_tasks: _sql.yml
+      vars:
+        mt_sql: >-
+          select (select value from v$parameter where name = '{{ _mpr_par }}')
+                 || '|' || (select value from v$spparameter
+                            where name = '{{ _mpr_par }}' and isspecified = 'TRUE' and sid = '*')
+          from dual;
+        mt_sql_expect: "{{ _mpr_new }}|{{ _mpr_new }}"
+        mt_sql_id: oradb_manage_parameters.restart.spfile_static_sql
+
+    # RAC: the restart starts all instances, not only the instance of the node
+    - name: oradb_manage_parameters | restart | all instances open
+      ansible.builtin.include_tasks: _sql.yml
+      vars:
+        mt_sql: "select count(*) from gv$instance where status = 'OPEN';"
+        mt_sql_expect: "{{ _mpr_instances }}"
+        mt_sql_id: oradb_manage_parameters.restart.rac_all_instances
+
+  always:
+    - name: oradb_manage_parameters | restart | memory value before the cleanup
+      ansible.builtin.include_tasks: _sql.yml
+      vars:
+        mt_sql: "select value from v$parameter where name = '{{ _mpr_par }}';"
+
+    # restart with the original value (only when the memory differs)
+    - name: oradb_manage_parameters | restart | cleanup, original value with restart
+      ansible.builtin.include_tasks: oradb_manage_parameters_run.yml
+      vars:
+        _mp_id: oradb_manage_parameters.restart.cleanup
+        _mp_expect: changed
+        _mp_restart: true
+        _mp_restart_expect: changed
+        _mp_cdb:
+          - {name: "{{ _mpr_par }}", value: "{{ _mpr_orig }}", scope: spfile, state: present, sid: "*"}
+      when: (mt_sql_value | string) != (_mpr_orig | string)
+
+    - name: oradb_manage_parameters | restart | cleanup, remove the spfile entry
+      ansible.builtin.include_tasks: _sql.yml
+      vars:
+        mt_sql: "{{ _mpr_reset_sql }}"
+
+    # RAC: the cleanup restart starts all instances as well
+    - name: oradb_manage_parameters | restart | cleanup, all instances open
+      ansible.builtin.include_tasks: _sql.yml
+      vars:
+        mt_sql: "select count(*) from gv$instance where status = 'OPEN';"
+        mt_sql_expect: "{{ _mpr_instances }}"
+        mt_sql_id: oradb_manage_parameters.restart.rac_all_instances_cleanup
+
+    # the PDBs are open after the restart (open all, a PDB without saved state stays mounted)
+    - name: oradb_manage_parameters | restart | open all PDBs
+      ansible.builtin.include_tasks: _sql.yml
+      vars:
+        mt_sql: |
+          begin
+            execute immediate 'alter pluggable database all open';
+          exception
+            when others then null;
+          end;
+          /
+
+    - name: oradb_manage_parameters | restart | verify the original state
+      ansible.builtin.include_tasks: _sql.yml
+      vars:
+        mt_sql: >-
+          select (select value from v$parameter where name = '{{ _mpr_par }}')
+                 || '|' || (select count(*) from v$spparameter
+                            where name = '{{ _mpr_par }}' and isspecified = 'TRUE')
+          from dual;
+        mt_sql_expect: "{{ _mpr_orig }}|0"
+        mt_sql_id: oradb_manage_parameters.restart.cleanup_sql
