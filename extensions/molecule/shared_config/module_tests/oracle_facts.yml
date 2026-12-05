@@ -79,6 +79,24 @@
       msg: "facts: {{ (_f | to_json)[:400] }}"
     mt_expect: ok
 
+# client_mode=thin: a wallet connection fails with a clear message (no connection attempt)
+- name: oracle_facts | wallet with client_mode thin
+  opitzconsulting.ansible_oracle.oracle_facts:
+    client_mode: thin
+  vars:
+    mt_conn: "{{ mt_conn_pdb_wallet_only }}"
+  register: _res
+  ignore_errors: true
+- name: oracle_facts | check wallet with client_mode thin
+  ansible.builtin.include_tasks: _check.yml
+  vars:
+    mt_id: oracle_facts.pdb.wallet_thin_unsupported
+    mt_res:
+      changed: false
+      failed: "{{ not (_res.failed | default(false) and 'client_mode=thin needs user and password' in _res.msg | default('')) }}"
+      msg: "{{ _res.msg | default('') }}"
+    mt_expect: ok
+
 - name: oracle_facts | PDB with wallet
   opitzconsulting.ansible_oracle.oracle_facts:
   vars:

@@ -4,6 +4,7 @@
 import os
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.opitzconsulting.ansible_oracle.plugins.module_utils.oracledb_connect import (  # noqa: E501
+    ORACLEDB_CLIENT_MODE_SPEC,
     oracledb,
     oracledb_connect,
 )
@@ -30,6 +31,8 @@ description:
     - Oracle Restart (C(local_only=TRUE) in C(/etc/oracle/ocr.loc)) has no instances,
       so O(preferred_instances) and O(available_instances) are ignored there.
 version_added: "2.1.0.0"
+extends_documentation_fragment:
+    - opitzconsulting.ansible_oracle.oracledb_client_mode
 options:
     name:
         description:
@@ -817,6 +820,7 @@ def main():
             force=dict(default=False, type='bool'),
             user=dict(required=False, aliases=['un', 'username']),
             password=dict(required=False, no_log=True, aliases=['pw']),
+            **ORACLEDB_CLIENT_MODE_SPEC,
             service_name=dict(required=False, aliases=['sn']),
             hostname=dict(required=False, default='localhost', aliases=['host']),
             port=dict(required=False, default=1521),

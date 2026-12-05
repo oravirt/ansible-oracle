@@ -1,6 +1,7 @@
 ---
 - name: Manage users (db/cdb)
   opitzconsulting.ansible_oracle.oracle_user:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     hostname: "{{ oracle_hostname }}"
     port: "{{ _listener_port_cdb }}"
     service_name: "{{ _db_service_name }}"
@@ -26,14 +27,15 @@
     - users
     - flags:
       skip_missing: true
-  environment: "{{ _oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   when:
     - orasw_meta_primary_node | bool
     - oracle_databases is defined
     - odb.0.state == 'present'
     - oracledb_facts[_oracle_db_unique_name]['state'] | default('') == 'present'
     - odb.1 is defined
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   loop_control:
     loop_var: odb
@@ -50,6 +52,7 @@
 
 - name: Manage users (pdb)
   opitzconsulting.ansible_oracle.oracle_user:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     hostname: "{{ oracle_hostname }}"
     port: "{{ _listener_port_pdb }}"
     service_name: "{{ _db_service_pdb }}"
@@ -73,7 +76,8 @@
     - users
     - flags:
       skip_missing: true
-  environment: "{{ _oracle_env_pdb }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env_pdb }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   when:
     - orasw_meta_primary_node | bool
     - oracle_pdbs is defined
@@ -85,7 +89,7 @@
     - >-
       oracle_databases | selectattr('oracle_db_name', 'equalto', opdb.0.cdb)
       | map(attribute='state') | list | first == 'present'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   loop_control:
     label: >-
