@@ -3,6 +3,7 @@
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.opitzconsulting.ansible_oracle.plugins.module_utils.oracledb_connect import (  # noqa: E501
+    ORACLEDB_CLIENT_MODE_SPEC,
     oracledb,
     oracledb_connect,
 )
@@ -30,6 +31,8 @@ description:
       (C(/@<service_name>)) is used. Otherwise both must be set.
     - Can be run locally on the control machine or on a remote host.
 version_added: "1.9.1"
+extends_documentation_fragment:
+    - opitzconsulting.ansible_oracle.oracledb_client_mode
 options:
     hostname:
         description:
@@ -1091,6 +1094,7 @@ def main():
             mode=dict(default='normal', choices=['normal', 'sysdba']),
             user=dict(required=False),
             password=dict(required=False, no_log=True),
+            **ORACLEDB_CLIENT_MODE_SPEC,
             tablespace=dict(required=True, aliases=['name', 'ts']),
             state=dict(
                 default="present",

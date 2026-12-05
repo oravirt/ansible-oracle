@@ -11,6 +11,7 @@
 
     - name: manage profiles (cdb)
       opitzconsulting.ansible_oracle.oracle_profile:
+        client_mode: "{{ _orasw_meta_db_module_client_mode }}"
         name: "{{ odb.1.name }}"
         state: "{{ odb.1.state }}"
         attribute_name: "{{ __attr_name_odb | default(omit) }}"
@@ -26,7 +27,8 @@
         - profiles
         - flags:
           skip_missing: true
-      environment: "{{ _oracle_env }}"
+      environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+      delegate_to: "{{ _orasw_meta_db_module_host }}"
       loop_control:
         loop_var: odb
         label: >-
@@ -42,7 +44,7 @@
         - odb.0.state == 'present'
         - oracledb_facts[_oracle_db_unique_name]['state'] | default('') == 'present'
         - odb.1 is defined
-      become: true
+      become: "{{ not _orasw_meta_db_module_delegated | bool }}"
       become_user: "{{ oracle_user }}"
       vars:
         __attr_name_odb: >-
@@ -62,6 +64,7 @@
 
     - name: manage profiles (pdb)
       opitzconsulting.ansible_oracle.oracle_profile:
+        client_mode: "{{ _orasw_meta_db_module_client_mode }}"
         name: "{{ opdb.1.name }}"
         state: "{{ opdb.1.state }}"
         attribute_name: "{{ __attr_name_opdb | default(omit) }}"
@@ -77,7 +80,8 @@
         - profiles
         - flags:
           skip_missing: true
-      environment: "{{ _oracle_env_pdb }}"
+      environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env_pdb }}"
+      delegate_to: "{{ _orasw_meta_db_module_host }}"
       loop_control:
         loop_var: opdb
         label: >-
@@ -97,7 +101,7 @@
         - >-
           oracle_databases | selectattr('oracle_db_name', 'equalto', opdb.0.cdb)
           | map(attribute='state') | list | first == 'present'
-      become: true
+      become: "{{ not _orasw_meta_db_module_delegated | bool }}"
       become_user: "{{ oracle_user }}"
       vars:
         __attr_name_opdb: >-

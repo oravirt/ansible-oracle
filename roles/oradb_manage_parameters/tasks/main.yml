@@ -5,6 +5,7 @@
 # e.g. dg_broker_start for the Data Guard Broker. PDB parameters and the bounce are for primary databases only.
 - name: Manage parameters (db/cdb)
   opitzconsulting.ansible_oracle.oracle_parameter:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     hostname: "{{ oracle_hostname }}"
     port: "{{ _listener_port_cdb }}"
     service_name: "{{ _db_service_name }}"
@@ -16,7 +17,8 @@
     state: "{{ odb.1.state }}"
     scope: "{{ odb.1.scope | default ('both') }}"
     sid: "{{ odb.1.sid | default('*') }}"
-  environment: "{{ _oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   with_subelements:
     - "{{ oracle_databases }}"
     - init_parameters
@@ -28,7 +30,7 @@
     - odb.0.state == 'present'
     - oracledb_facts[_oracle_db_unique_name]['state'] | default('') in ['present', 'standby']
     - odb.1 is defined
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   loop_control:
     loop_var: odb
@@ -50,6 +52,7 @@
 # @tag initparams_pdb:description: Configure parameter for PDB
 - name: Manage parameters (pdb)
   opitzconsulting.ansible_oracle.oracle_parameter:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     hostname: "{{ oracle_hostname }}"
     service_name: "{{ _db_service_pdb }}"
     port: "{{ _listener_port_pdb }}"
@@ -61,7 +64,8 @@
     state: "{{ opdb.1.state }}"
     scope: "{{ opdb.1.scope | default ('both') }}"
     sid: "{{ opdb.1.sid | default('*') }}"
-  environment: "{{ _oracle_env_pdb }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env_pdb }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   with_subelements:
     - "{{ oracle_pdbs }}"
     - init_parameters
@@ -76,7 +80,7 @@
     - >-
       oracle_databases | selectattr('oracle_db_name', 'equalto', opdb.0.cdb)
       | map(attribute='state') | list | first == 'present'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   loop_control:
     loop_var: opdb

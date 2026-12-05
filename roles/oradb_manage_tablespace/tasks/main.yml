@@ -13,6 +13,7 @@
 
     - name: manage tablespaces (db/cdb)
       opitzconsulting.ansible_oracle.oracle_tablespace:
+        client_mode: "{{ _orasw_meta_db_module_client_mode }}"
         hostname: "{{ oracle_hostname }}"
         port: "{{ _listener_port_cdb }}"
         service_name: "{{ _db_service_name }}"
@@ -29,7 +30,9 @@
         maxsize: "{{ odb.1.maxsize | default(omit) }}"
         content: "{{ odb.1.content | default(omit) }}"
         state: "{{ odb.1.state | default('present') }}"
-      environment: "{{ _oracle_env }}"
+      environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+      delegate_to: "{{ _orasw_meta_db_module_host }}"
+      become: "{{ not _orasw_meta_db_module_delegated | bool }}"
       with_subelements:
         - "{{ oracle_databases }}"
         - tablespaces
@@ -52,6 +55,7 @@
 
     - name: manage tablespaces (pdb)
       opitzconsulting.ansible_oracle.oracle_tablespace:
+        client_mode: "{{ _orasw_meta_db_module_client_mode }}"
         hostname: "{{ oracle_hostname }}"
         port: "{{ _listener_port_pdb }}"
         service_name: "{{ _db_service_pdb }}"
@@ -68,7 +72,9 @@
         maxsize: "{{ opdb.1.maxsize | default(omit) }}"
         content: "{{ opdb.1.content | default(omit) }}"
         state: "{{ opdb.1.state | default('present') }}"
-      environment: "{{ _oracle_env_pdb }}"
+      environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env_pdb }}"
+      delegate_to: "{{ _orasw_meta_db_module_host }}"
+      become: "{{ not _orasw_meta_db_module_delegated | bool }}"
       with_subelements:
         - "{{ oracle_pdbs }}"
         - tablespaces

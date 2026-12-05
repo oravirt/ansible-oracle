@@ -2,6 +2,7 @@
 # tasks file for manage-db-users
 - name: Manage roles (cdb)
   opitzconsulting.ansible_oracle.oracle_role:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     role: "{{ odb.1.name }}"
     state: "{{ odb.1.state }}"
     hostname: "{{ oracle_hostname }}"
@@ -15,7 +16,8 @@
     - roles
     - flags:
       skip_missing: true
-  environment: "{{ _oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   when:
     - orasw_meta_primary_node | bool
     - oracle_databases is defined
@@ -31,7 +33,7 @@
       role {{ odb.1.name }}
       state {{ odb.1.state }}
       db_state: {{ oracledb_facts[_oracle_db_unique_name]['state'] | default('') }}
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - users
@@ -39,6 +41,7 @@
 
 - name: Manage roles (pdb)
   opitzconsulting.ansible_oracle.oracle_role:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     role: "{{ opdb.1.name }}"
     state: "{{ opdb.1.state }}"
     hostname: "{{ oracle_hostname }}"
@@ -52,7 +55,8 @@
     - roles
     - flags:
       skip_missing: true
-  environment: "{{ _oracle_env_pdb }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env_pdb }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   when:
     - orasw_meta_primary_node | bool
     - oracle_pdbs is defined
@@ -72,7 +76,7 @@
       role: {{ opdb.1.name }},
       state: {{ opdb.1.state }}
       cdb_state: {{ oracledb_facts[_oracle_db_unique_name]['state'] | default('') }}
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - users
