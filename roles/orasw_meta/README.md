@@ -1337,8 +1337,10 @@ are delegated to this host and use python-oracledb in thin mode (`client_mode: t
 - python-oracledb must be installed for the Python of Ansible on this host.
 - `oracle_hostname` and the listener port must be reachable from this host.
 - The thin mode needs a user and password (no Oracle wallet) and does not support Native Network Encryption.
-- oracle_db (oradb_manage_db, oradb_datapatch, restart in oradb_manage_parameters) and oracle_asmdg
-(oraasm_manage_diskgroups) still run on the database server and need python-oracledb there (role pyoracledb).
+- oracle_db (oradb_manage_db, oradb_datapatch, restart in oradb_manage_parameters) still runs on the database
+server, but uses sqlplus of ORACLE_HOME and needs no python-oracledb.
+- oracle_asmdg (oraasm_manage_diskgroups) still runs on the database server and needs python-oracledb there
+(role pyoracledb).
 
 See doc/guides/db_modules_controller.adoc.
 

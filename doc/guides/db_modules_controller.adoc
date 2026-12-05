@@ -10,6 +10,7 @@ toc::[]
 
 By default, the database modules of ansible-oracle run on the database server.
 They use python-oracledb in thick mode with the Oracle Client libraries of `ORACLE_HOME`, so the role `pyoracledb` installs python-oracledb on every database server.
+Exception: `oracle_db` executes its SQL with `sqlplus` of `ORACLE_HOME` and needs no python-oracledb.
 
 Optionally, the modules that only need a SQL connection can run on another host, e.g. the Ansible controller.
 They connect to the listener over the network and use python-oracledb in thin mode, which needs no Oracle Client libraries.
@@ -75,7 +76,7 @@ With Grid Infrastructure the module uses `srvctl` on the database server.
 |Module |Reason
 
 |oracle_db (oradb_manage_db, oradb_datapatch, restart in oradb_manage_parameters)
-|calls `dbca` and `srvctl` on the database server and needs python-oracledb there
+|calls `dbca`, `srvctl` and `sqlplus` of `ORACLE_HOME` on the database server, but needs no python-oracledb
 |oracle_asmdg (oraasm_manage_diskgroups)
 |calls `srvctl` in a cluster and needs python-oracledb on the database server
 |oracle_sqldba, oracle_opatch, oracle_datapatch, oracle_crs_listener, oracle_gi_facts
@@ -84,8 +85,10 @@ With Grid Infrastructure the module uses `srvctl` on the database server.
 
 === Can the role pyoracledb be skipped?
 
-`pyoracledb_install: false` is possible for database servers, on which none of the roles `oradb_manage_db`, `oradb_datapatch`, `oradb_manage_parameters` (only for parameters with a restart) and `oraasm_manage_diskgroups` run.
-These roles use `oracle_db` or `oracle_asmdg` on the database server, which still need python-oracledb.
+`pyoracledb_install: false` is possible for database servers with `orasw_meta_db_module_host` set, on which the role `oraasm_manage_diskgroups` does not run.
+This role uses `oracle_asmdg` on the database server, which still needs python-oracledb.
+
+`oracle_db` (roles `oradb_manage_db`, `oradb_datapatch` and the restart in `oradb_manage_parameters`) runs on the database server, but executes its SQL with `sqlplus` of `ORACLE_HOME` and needs no python-oracledb.
 
 === Own playbooks
 
