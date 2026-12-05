@@ -53,6 +53,11 @@ options:
             - The instance name (C(-sid) for C(dbca)).
             - Used to find the database in C(/etc/oratab) and as C(ORACLE_SID) for
               C(sqlplus). Defaults to O(db_name) where needed.
+            - For a RAC database in Grid Infrastructure (Cluster), O(state=started)
+              and O(state=restarted) check and start the instance O(sid)
+              (C(srvctl status|start instance -i)). Without O(sid) the instance
+              of the local node is used (C(srvctl status|start instance -node)
+              with the short host name).
         required: false
         type: str
     db_unique_name:
@@ -1015,7 +1020,17 @@ def apply_restart_changes(
     for sql in change_restart_sql:
         execute_sql(module, cursor, sql)
     stop_db(module, oracle_home, db_name, db_unique_name, sid)
-    start_db(module, oracle_home, db_name, db_unique_name, sid, script_env, open_mode)
+    # RAC: stop_db stopped the whole database => start all instances again
+    start_db(
+        module,
+        oracle_home,
+        db_name,
+        db_unique_name,
+        sid,
+        script_env,
+        open_mode,
+        all_instances=True,
+    )
 
 
 def apply_norestart_changes(module, change_db_sql):
@@ -1037,18 +1052,33 @@ def spfile_restart_needed(module, force_restart):
         return False, ['database running without spfile and force_restart is false']
 
     if major_version > '11.2':
+        # Only the spfile values that apply to the connected instance are
+        # compared: entries for sid = INSTANCE_NAME take precedence over
+        # sid = '*', entries of other instances (RAC) are ignored.
+        # local_listener = '-oraagent-dummy-' is replaced at runtime by
+        # the oraagent of Grid Infrastructure / Oracle Restart.
         spf_check_sql = (
             "select vsp.name || ':' || vp.value || ' -> ' || "
             "vsp.value as change from "
-            "( select name, listagg(value,', ') within group "
-            "(order by value) as value, con_id from v$spparameter"
-            "  group by name, con_id) vsp, "
+            "( select sp.name, listagg(sp.value,', ') within group "
+            "(order by sp.value) as value, sp.con_id from v$spparameter sp "
+            "  where upper(sp.sid) = "
+            "upper(sys_context('USERENV','INSTANCE_NAME')) "
+            "  or (sp.sid = '*' and not exists "
+            "  (select 1 from v$spparameter sp2 "
+            "  where sp2.name = sp.name and sp2.con_id = sp.con_id "
+            "  and sp2.isspecified = 'TRUE' "
+            "  and upper(sp2.sid) = "
+            "upper(sys_context('USERENV','INSTANCE_NAME')))) "
+            "  group by sp.name, sp.con_id) vsp, "
             "( select name, listagg(value,', ') within group "
             "(order by value) as value, con_id from v$parameter2 "
             " group by name, con_id) vp "
             "where vsp.name=vp.name "
             "and vsp.con_id = vp.con_id "
-            "and upper(vsp.value) != upper(vp.value)"
+            "and upper(vsp.value) != upper(vp.value) "
+            "and not (vsp.name = 'local_listener' "
+            "and vsp.value = '-oraagent-dummy-')"
         )
     else:
         spf_check_sql = (
@@ -1143,8 +1173,21 @@ def stop_db(module, oracle_home, db_name, db_unique_name, sid):
 
 
 def start_db(
-    module, oracle_home, db_name, db_unique_name, sid, script_env, open_mode=None
+    module,
+    oracle_home,
+    db_name,
+    db_unique_name,
+    sid,
+    script_env,
+    open_mode=None,
+    all_instances=False,
 ):
+    """Start the database (instance sid in a RAC, without sid the instance of
+    the local node).
+
+    all_instances: RAC only, after stop_db (srvctl stop database) => start the
+    whole database (all instances), not only the instance sid.
+    """
     # global debug
     # debug.append('start_db called with open_mode %s,
     #              calling start_instance' % \
@@ -1161,6 +1204,7 @@ def start_db(
         open_mode=open_mode,
         israc=is_cluster,
         instance_name=sid,
+        all_instances=all_instances,
     )
 
 
@@ -1182,6 +1226,11 @@ def is_single_instance_db_in_cluster(module, oracle_home, db_name, script_env):
     return bool(db_type) and db_type.group(1).upper() == 'SINGLE'
 
 
+def local_node_name():
+    """Node name of the local host for srvctl -node (short host name)."""
+    return os.uname()[1].split('.')[0]
+
+
 def start_instance(
     module,
     oracle_home,
@@ -1192,6 +1241,7 @@ def start_instance(
     open_mode=None,
     israc=False,
     instance_name='',
+    all_instances=False,
 ):
     # global debug
     # debug.append('start_instance called with open_mode %s' % (open_mode or "None"))  # noqa E501
@@ -1207,11 +1257,19 @@ def start_instance(
         if single_instance:
             israc = False
 
-        if israc:
-            command = '%s/bin/srvctl status instance -d %s -i %s' % (
+        # RAC: instance instance_name, without sid (instance_name None) the
+        # instance of the local node (srvctl ... instance -node)
+        if instance_name:
+            instance_opt = '-i %s' % (instance_name)
+        else:
+            instance_opt = '-node %s' % (local_node_name())
+
+        # RAC and all_instances: status/start of the whole database (all instances)
+        if israc and not all_instances:
+            command = '%s/bin/srvctl status instance -d %s %s' % (
                 oracle_home,
                 db_name,
-                instance_name,
+                instance_opt,
             )
         else:
             command = '%s/bin/srvctl status database -d %s ' % (oracle_home, db_name)
@@ -1229,18 +1287,23 @@ def start_instance(
             return 'ok'
 
         elif 'is not running' in stdout:
-            if israc:
-                command = '%s/bin/srvctl start instance -d %s -i %s' % (
+            if israc and all_instances:
+                command = '%s/bin/srvctl start database -d %s ' % (
                     oracle_home,
                     db_name,
-                    instance_name,
+                )
+            elif israc:
+                command = '%s/bin/srvctl start instance -d %s %s' % (
+                    oracle_home,
+                    db_name,
+                    instance_opt,
                 )
             else:
                 if is_cluster and not single_instance:
                     command = '%s/bin/srvctl start database -d %s -node %s ' % (
                         oracle_home,
                         db_name,
-                        os.uname()[1].split('.')[0],
+                        local_node_name(),
                     )
                 else:
                     command = '%s/bin/srvctl start database -d %s ' % (
@@ -1622,6 +1685,7 @@ def main():
                     # ensure db runs (in default open mode) if not restarting
                     open_mode = None
 
+                # RAC: stop_db stopped the whole database => start all instances
                 start_db_state = start_db(
                     module,
                     oracle_home,
@@ -1630,6 +1694,7 @@ def main():
                     sid,
                     script_env,
                     open_mode,
+                    all_instances=spf_restart_needed,
                 )
             else:
                 start_db_state = start_db(
