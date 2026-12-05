@@ -78,6 +78,7 @@ There are a lot of variables who are used by `orasw_meta`
   - [orasw_meta_assert_db_standby_config](#orasw_meta_assert_db_standby_config)
   - [orasw_meta_assert_oracle_databases](#orasw_meta_assert_oracle_databases)
   - [orasw_meta_cluster_hostgroup](#orasw_meta_cluster_hostgroup)
+  - [orasw_meta_db_module_host](#orasw_meta_db_module_host)
   - [orasw_meta_forced_lang](#orasw_meta_forced_lang)
   - [proxy_env](#proxy_env)
   - [set_oracle_all_editions_options_state](#set_oracle_all_editions_options_state)
@@ -1320,6 +1321,37 @@ Ansible Inventory hostgroup for RAC-Cluster.
 
 ```YAML
 orasw_meta_cluster_hostgroup: ''
+```
+
+### orasw_meta_db_module_host
+
+Host that runs the database modules with a SQL connection only, e.g. `localhost` for the Ansible controller.
+
+Empty (default): the modules run on the database server as before.
+
+Otherwise the tasks of the roles oradb_facts, oradb_manage_users, oradb_manage_grants, oradb_manage_roles,
+oradb_manage_profiles, oradb_manage_parameters (`oracle_parameter`), oradb_manage_tablespace, oradb_manage_redo,
+oradb_manage_pdb, oradb_manage_statspack and oradb_manage_services (without Grid Infrastructure only)
+are delegated to this host and use python-oracledb in thin mode (`client_mode: thin`).
+
+- python-oracledb must be installed for the Python of Ansible on this host.
+- `oracle_hostname` and the listener port must be reachable from this host.
+- The thin mode needs a user and password (no Oracle wallet) and does not support Native Network Encryption.
+- oracle_db (oradb_manage_db, oradb_datapatch, restart in oradb_manage_parameters) and oracle_asmdg
+(oraasm_manage_diskgroups) still run on the database server and need python-oracledb there (role pyoracledb).
+
+See doc/guides/db_modules_controller.adoc.
+
+#### Default value
+
+```YAML
+orasw_meta_db_module_host: ''
+```
+
+#### Example usage
+
+```YAML
+orasw_meta_db_module_host: localhost
 ```
 
 ### orasw_meta_forced_lang

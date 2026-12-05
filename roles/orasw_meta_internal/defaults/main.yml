@@ -165,6 +165,52 @@ _oracle_env_pdb:
   ORACLE_HOME: "{{ _oracle_home_db_pdb }}"
   LD_LIBRARY_PATH: "{{ _oracle_home_db_pdb }}/lib"
 
+# @var _orasw_meta_db_module_delegated:description: >
+# The database modules with a SQL connection only run on `orasw_meta_db_module_host`.
+#
+# Do not set it in inventory!
+# @end
+_orasw_meta_db_module_delegated: "{{ orasw_meta_db_module_host | default('') | length > 0 }}"
+
+# @var _orasw_meta_db_module_host:description: >
+# Host for `delegate_to` of the database modules with a SQL connection only.
+#
+# Do not set it in inventory!
+# @end
+_orasw_meta_db_module_host: >-
+  {{ orasw_meta_db_module_host if _orasw_meta_db_module_delegated | bool else inventory_hostname }}
+
+# @var _orasw_meta_db_module_client_mode:description: >
+# Option client_mode of the database modules: thin on `orasw_meta_db_module_host`, otherwise thick.
+#
+# Do not set it in inventory!
+# @end
+_orasw_meta_db_module_client_mode: "{{ 'thin' if _orasw_meta_db_module_delegated | bool else 'thick' }}"
+
+# @var _orasw_meta_db_module_delegated_services:description: >
+# oracle_services is delegated without Grid Infrastructure only.
+# With Grid Infrastructure the module uses srvctl on the database server.
+#
+# Do not set it in inventory!
+# @end
+_orasw_meta_db_module_delegated_services: >-
+  {{ _orasw_meta_db_module_delegated | bool and oracle_install_option_gi | default('') == '' }}
+
+# @var _orasw_meta_db_module_host_services:description: >
+# Host for `delegate_to` of oracle_services.
+#
+# Do not set it in inventory!
+# @end
+_orasw_meta_db_module_host_services: >-
+  {{ orasw_meta_db_module_host if _orasw_meta_db_module_delegated_services | bool else inventory_hostname }}
+
+# @var _orasw_meta_db_module_client_mode_services:description: >
+# Option client_mode of oracle_services.
+#
+# Do not set it in inventory!
+# @end
+_orasw_meta_db_module_client_mode_services: "{{ 'thin' if _orasw_meta_db_module_delegated_services | bool else 'thick' }}"
+
 # @var _grid_env:description: >
 # The variable is used for shell, command tasks to set environment Variables.
 #

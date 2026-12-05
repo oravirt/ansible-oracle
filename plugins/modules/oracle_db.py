@@ -7,6 +7,7 @@ import subprocess
 import time
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.opitzconsulting.ansible_oracle.plugins.module_utils.oracledb_connect import (  # noqa: E501
+    ORACLEDB_CLIENT_MODE_SPEC,
     oracledb,
     oracledb_connect,
     oracledb_init,
@@ -35,6 +36,8 @@ description:
       C(dbca) arguments are only passed for specific versions.
     - Check mode is not supported.
 version_added: "2.4.0"
+extends_documentation_fragment:
+    - opitzconsulting.ansible_oracle.oracledb_client_mode
 options:
     oracle_home:
         description:
@@ -1391,6 +1394,7 @@ def main():
             sys_password        = dict(required=False, no_log=True, aliases = ['syspw', 'sysdbapassword', 'sysdbapw']), # noqa E231
             system_password     = dict(required=False, no_log=True, aliases = ['systempw']), # noqa E231
             dbsnmp_password     = dict(required=False, no_log=True, aliases = ['dbsnmppw']), # noqa E231
+            **ORACLEDB_CLIENT_MODE_SPEC,
             responsefile        = dict(required=False), # noqa E231
             template            = dict(default='General_Purpose.dbc'), # noqa E231
             cdb                 = dict(default=False, type='bool', aliases=['container']), # noqa E231

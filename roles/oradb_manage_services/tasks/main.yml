@@ -4,6 +4,7 @@
 
 - name: Create services (db/cdb)
   opitzconsulting.ansible_oracle.oracle_services:
+    client_mode: "{{ _orasw_meta_db_module_client_mode_services }}"
     name: "{{ odb.1.name }}"
     database_name: "{{ odb.0.oracle_db_name }}"
     preferred_instances: "{{ odb.1.pi | default(omit) }}"
@@ -15,7 +16,8 @@
     username: system
     password: "{{ _db_password_cdb }}"
     service_name: "{{ _db_service_name }}"
-  environment: "{{ _oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated_services | bool else _oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host_services }}"
   with_subelements:
     - "{{ oracle_databases }}"
     - services
@@ -34,7 +36,7 @@
     - oracledb_facts[_oracle_db_unique_name]['state'] | default('') == 'present'
     - odb.1 is defined
     - (odb.1.state == 'present' or odb.1.state == 'started')
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated_services | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - create_service
@@ -42,6 +44,7 @@
 
 - name: Create services (pdb)
   opitzconsulting.ansible_oracle.oracle_services:
+    client_mode: "{{ _orasw_meta_db_module_client_mode_services }}"
     name: "{{ item.1.name }}"
     database_name: "{{ item.0.cdb }}"
     pi: "{{ item.1.pi | default(omit) }}"
@@ -54,7 +57,8 @@
     un: "{{ db_user }}"
     pw: "{{ _db_password_pdb }}"
     sn: "{{ item.0.pdb_name }}"
-  environment: "{{ oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated_services | bool else oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host_services }}"
   with_subelements:
     - "{{ oracle_pdbs }}"
     - services
@@ -66,7 +70,7 @@
     - item.0.state == 'present'
     - item.1 is defined
     - (item.1.state == 'present' or item.1.state == 'started')
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated_services | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - create_service
@@ -74,6 +78,7 @@
 
 - name: Start services (db/cdb)
   opitzconsulting.ansible_oracle.oracle_services:
+    client_mode: "{{ _orasw_meta_db_module_client_mode_services }}"
     name: "{{ item.1.name }}"
     database_name: "{{ item.0.oracle_db_name }}"
     pdb: "{{ item.0.pdb_name | default(omit) }}"
@@ -83,7 +88,8 @@
     un: "{{ db_user }}"
     pw: "{{ _db_password_cdb }}"
     sn: "{{ db_service_name }}"
-  environment: "{{ oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated_services | bool else oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host_services }}"
   with_subelements:
     - "{{ oracle_databases }}"
     - services
@@ -95,7 +101,7 @@
     - item.0.state | lower == 'present'
     - item.1 is defined
     - item.1.state == 'started'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated_services | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - start_service
@@ -103,6 +109,7 @@
 
 - name: Start services (pdbs)
   opitzconsulting.ansible_oracle.oracle_services:
+    client_mode: "{{ _orasw_meta_db_module_client_mode_services }}"
     name: "{{ item.1.name }}"
     database_name: "{{ item.0.cdb }}"
     pdb: "{{ item.0.pdb_name | default(omit) }}"
@@ -112,7 +119,8 @@
     un: "{{ db_user }}"
     pw: "{{ _db_password_pdb }}"
     sn: "{{ item.0.pdb_name }}"
-  environment: "{{ oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated_services | bool else oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host_services }}"
   with_subelements:
     - "{{ oracle_pdbs }}"
     - services
@@ -123,7 +131,7 @@
     - oracle_pdbs is defined
     - item.0.state == 'present'
     - item.1 is defined and item.1.state == 'started'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated_services | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - start_service
@@ -131,6 +139,7 @@
 
 - name: Stop services (db/cdb)
   opitzconsulting.ansible_oracle.oracle_services:
+    client_mode: "{{ _orasw_meta_db_module_client_mode_services }}"
     name: "{{ item.1.name }}"
     database_name: "{{ item.0.oracle_db_name }}"
     pdb: "{{ item.0.pdb_name | default(omit) }}"
@@ -140,7 +149,8 @@
     un: "{{ db_user }}"
     pw: "{{ _db_password_cdb }}"
     sn: "{{ db_service_name }}"
-  environment: "{{ oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated_services | bool else oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host_services }}"
   with_subelements:
     - "{{ oracle_databases }}"
     - services
@@ -152,7 +162,7 @@
     - item.0.state | lower == 'present'
     - item.1 is defined
     - item.1.state == 'stopped' or item.1.state == 'absent'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated_services | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - start_service
@@ -160,6 +170,7 @@
 
 - name: Stop services (pdbs)
   opitzconsulting.ansible_oracle.oracle_services:
+    client_mode: "{{ _orasw_meta_db_module_client_mode_services }}"
     name: "{{ item.1.name }}"
     database_name: "{{ item.0.cdb }}"
     pdb: "{{ item.0.pdb_name | default(omit) }}"
@@ -169,7 +180,8 @@
     un: "{{ db_user }}"
     pw: "{{ _db_password_pdb }}"
     sn: "{{ item.0.pdb_name }}"
-  environment: "{{ oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated_services | bool else oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host_services }}"
   with_subelements:
     - "{{ oracle_pdbs }}"
     - services
@@ -181,7 +193,7 @@
     - item.0.state | lower == 'present'
     - item.1 is defined
     - item.1.state == 'stopped' or item.1.state == 'absent'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated_services | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - start_service
@@ -189,6 +201,7 @@
 
 - name: Remove services (db/cdb)
   opitzconsulting.ansible_oracle.oracle_services:
+    client_mode: "{{ _orasw_meta_db_module_client_mode_services }}"
     name: "{{ item.1.name }}"
     database_name: "{{ item.0.oracle_db_name }}"
     pdb: "{{ item.0.pdb_name | default(omit) }}"
@@ -198,7 +211,8 @@
     un: "{{ db_user }}"
     pw: "{{ _db_password_cdb }}"
     sn: "{{ db_service_name }}"
-  environment: "{{ oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated_services | bool else oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host_services }}"
   with_subelements:
     - "{{ oracle_databases }}"
     - services
@@ -210,7 +224,7 @@
     - item.0.state | lower == 'present'
     - item.1 is defined
     - item.1.state == 'absent'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated_services | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - start_service
@@ -218,6 +232,7 @@
 
 - name: Remove services (pdbs)
   opitzconsulting.ansible_oracle.oracle_services:
+    client_mode: "{{ _orasw_meta_db_module_client_mode_services }}"
     name: "{{ item.1.name }}"
     database_name: "{{ item.0.cdb }}"
     pdb: "{{ item.0.pdb_name | default(omit) }}"
@@ -227,7 +242,8 @@
     un: "{{ db_user }}"
     pw: "{{ _db_password_pdb }}"
     sn: "{{ item.0.pdb_name }}"
-  environment: "{{ oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated_services | bool else oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host_services }}"
   with_subelements:
     - "{{ oracle_pdbs }}"
     - services
@@ -239,7 +255,7 @@
     - item.0.state == 'present'
     - item.1 is defined
     - item.1.state == 'absent'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated_services | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - start_service

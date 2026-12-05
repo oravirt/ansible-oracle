@@ -4,6 +4,7 @@
 import os
 from ansible.module_utils.basic import AnsibleModule
 from ansible_collections.opitzconsulting.ansible_oracle.plugins.module_utils.oracledb_connect import (  # noqa: E501
+    ORACLEDB_CLIENT_MODE_SPEC,
     oracledb,
     oracledb_connect,
 )
@@ -34,6 +35,8 @@ description:
     - If neither O(user) nor O(password) is given, a connection with an Oracle wallet
       (C(/@<service_name>)) is used. Otherwise both must be set.
 version_added: "2.4.1.0"
+extends_documentation_fragment:
+    - opitzconsulting.ansible_oracle.oracledb_client_mode
 options:
     name:
         description:
@@ -317,6 +320,7 @@ def main():
             state=dict(default="present", choices=["present", "absent"]),
             user=dict(required=False, aliases=['un', 'username']),
             password=dict(required=False, no_log=True, aliases=['pw']),
+            **ORACLEDB_CLIENT_MODE_SPEC,
             mode=dict(default='normal', choices=["normal", "sysdba"]),
             hostname=dict(required=False, default='localhost', aliases=['host']),
             port=dict(required=False, default=1521),

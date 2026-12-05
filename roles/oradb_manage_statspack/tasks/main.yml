@@ -121,6 +121,7 @@
 
 - name: Create/modify Purge Job
   opitzconsulting.ansible_oracle.oracle_job:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     hostname: "{{ oracle_hostname }}"
     service_name: "{{ _db_service_name }}"
     port: "{{ _listener_port_cdb }}"
@@ -134,7 +135,8 @@
     logging_level: "runs"
     repeat_interval: "{{ odb.statspack.purgeinterval | default(purgeinterval) }}"
     state: "present"
-  environment: "{{ _oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   loop: "{{ oracle_databases }}"
   when:
     - oracle_databases is defined
@@ -142,7 +144,7 @@
     - oracledb_facts[_oracle_db_unique_name]['state'] | default('') == 'present'
     - odb.statspack is defined
     - odb.statspack.state == 'present'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   loop_control:
     loop_var: odb
@@ -155,6 +157,7 @@
 
 - name: Create/modify Snapshot Job
   opitzconsulting.ansible_oracle.oracle_job:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     hostname: "{{ oracle_hostname }}"
     service_name: "{{ _db_service_name }}"
     port: "{{ _listener_port_cdb }}"
@@ -168,7 +171,8 @@
     logging_level: "runs"
     repeat_interval: "{{ odb.statspack.snapinterval | default(snapinterval) }}"
     state: "present"
-  environment: "{{ _oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   loop: "{{ oracle_databases }}"
   when:
     - oracle_databases is defined
@@ -176,7 +180,7 @@
     - oracledb_facts[_oracle_db_unique_name]['state'] | default('') == 'present'
     - odb.statspack is defined
     - odb.statspack.state == 'present'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   loop_control:
     loop_var: odb
@@ -290,6 +294,7 @@
 
 - name: Create/Modify Purge Job (PDB)
   opitzconsulting.ansible_oracle.oracle_job:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     hostname: "{{ oracle_hostname }}"
     service_name: "{{ _db_service_pdb }}"
     port: "{{ _listener_port_pdb }}"
@@ -303,7 +308,8 @@
     logging_level: "runs"
     repeat_interval: "{{ opdb.statspack.purgeinterval | default(purgeinterval) }}"
     state: "present"
-  environment: "{{ _oracle_env_pdb }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env_pdb }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   loop: "{{ oracle_pdbs }}"
   loop_control:
     loop_var: opdb
@@ -322,7 +328,7 @@
     - >-
       oracle_databases | selectattr('oracle_db_name', 'equalto', opdb.cdb)
       | map(attribute='state') | list | first == 'present'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - spjob
@@ -330,6 +336,7 @@
 
 - name: Create/Modify Snapshot Job (PDB)
   opitzconsulting.ansible_oracle.oracle_job:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     hostname: "{{ oracle_hostname }}"
     service_name: "{{ _db_service_pdb }}"
     port: "{{ _listener_port_pdb }}"
@@ -343,7 +350,8 @@
     logging_level: "runs"
     repeat_interval: "{{ opdb.statspack.snapinterval | default(snapinterval) }}"
     state: "present"
-  environment: "{{ _oracle_env_pdb }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env_pdb }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   loop: "{{ oracle_pdbs }}"
   loop_control:
     loop_var: opdb
@@ -362,7 +370,7 @@
     - >-
       oracle_databases | selectattr('oracle_db_name', 'equalto', opdb.cdb)
       | map(attribute='state') | list | first == 'present'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   tags:
     - spjob
