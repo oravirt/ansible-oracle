@@ -18,6 +18,9 @@ mt_modules: >-
 # Result file on the controller: <scenario>/module_tests_results/<MODULE_TESTS_LABEL>.json
 # e.g. MODULE_TESTS_LABEL=cx_oracle before and MODULE_TESTS_LABEL=oracledb after the migration
 mt_label: "{{ lookup('ansible.builtin.env', 'MODULE_TESTS_LABEL') | default('latest', true) }}"
+
+# Option client_mode of the modules: MODULE_TESTS_CLIENT_MODE=thin (task module-test T=thin)
+mt_client_mode: "{{ lookup('ansible.builtin.env', 'MODULE_TESTS_CLIENT_MODE') | default('thick', true) }}"
 mt_result_file: >-
   {{ lookup('ansible.builtin.env', 'MOLECULE_SCENARIO_DIRECTORY') }}/module_tests_results/{{ mt_label }}.json
 
@@ -61,8 +64,11 @@ mt_conn_pdb_sysdba:
   password: "{{ mt_sys_password }}"
   mode: sysdba
 # Oracle wallet: no user/password, service_name is the TNS alias of the wallet credential
-mt_conn_pdb_wallet:
+mt_conn_pdb_wallet_only:
   service_name: "{{ mt_pdb }}_SYSTEM"
+# client_mode=thin does not support a wallet => the wallet tests connect with user/password
+# (oracle_facts checks the error message for a wallet in thin mode)
+mt_conn_pdb_wallet: "{{ mt_conn_pdb if mt_client_mode == 'thin' else mt_conn_pdb_wallet_only }}"
 # not existing user => ORA-01017 without locking an account (FAILED_LOGIN_ATTEMPTS)
 mt_conn_pdb_wrong_password:
   service_name: "{{ mt_pdb }}"

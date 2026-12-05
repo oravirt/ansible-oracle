@@ -36,6 +36,12 @@ This will create issues and problems in `ansible-oracle` and is not supported.
   - [_oracle_env_pdb](#_oracle_env_pdb)
   - [_oracle_home_db](#_oracle_home_db)
   - [_oracle_home_db_pdb](#_oracle_home_db_pdb)
+  - [_orasw_meta_db_module_client_mode](#_orasw_meta_db_module_client_mode)
+  - [_orasw_meta_db_module_client_mode_services](#_orasw_meta_db_module_client_mode_services)
+  - [_orasw_meta_db_module_delegated](#_orasw_meta_db_module_delegated)
+  - [_orasw_meta_db_module_delegated_services](#_orasw_meta_db_module_delegated_services)
+  - [_orasw_meta_db_module_host](#_orasw_meta_db_module_host)
+  - [_orasw_meta_db_module_host_services](#_orasw_meta_db_module_host_services)
   - [_orasw_meta_standby_sid](#_orasw_meta_standby_sid)
   - [cluster_master](#cluster_master)
   - [db_mode](#db_mode)
@@ -435,6 +441,82 @@ _oracle_home_db: _internal_used_
 
 ```YAML
 _oracle_home_db_pdb: "{{ db_homes_config[_opdb_home]['oracle_home'] }}"
+```
+
+### _orasw_meta_db_module_client_mode
+
+Option client_mode of the database modules: thin on `orasw_meta_db_module_host`, otherwise thick.
+
+Do not set it in inventory!
+
+#### Default value
+
+```YAML
+_orasw_meta_db_module_client_mode: "{{ 'thin' if _orasw_meta_db_module_delegated | bool else 'thick' }}"
+```
+
+### _orasw_meta_db_module_client_mode_services
+
+Option client_mode of oracle_services.
+
+Do not set it in inventory!
+
+#### Default value
+
+```YAML
+_orasw_meta_db_module_client_mode_services: "{{ 'thin' if _orasw_meta_db_module_delegated_services | bool else 'thick' }}"
+```
+
+### _orasw_meta_db_module_delegated
+
+The database modules with a SQL connection only run on `orasw_meta_db_module_host`.
+
+Do not set it in inventory!
+
+#### Default value
+
+```YAML
+_orasw_meta_db_module_delegated: "{{ orasw_meta_db_module_host | default('') | length > 0 }}"
+```
+
+### _orasw_meta_db_module_delegated_services
+
+oracle_services is delegated without Grid Infrastructure only.
+With Grid Infrastructure the module uses srvctl on the database server.
+
+Do not set it in inventory!
+
+#### Default value
+
+```YAML
+_orasw_meta_db_module_delegated_services: >-
+  {{ _orasw_meta_db_module_delegated | bool and oracle_install_option_gi | default('') == '' }}
+```
+
+### _orasw_meta_db_module_host
+
+Host for `delegate_to` of the database modules with a SQL connection only.
+
+Do not set it in inventory!
+
+#### Default value
+
+```YAML
+_orasw_meta_db_module_host: >-
+  {{ orasw_meta_db_module_host if _orasw_meta_db_module_delegated | bool else inventory_hostname }}
+```
+
+### _orasw_meta_db_module_host_services
+
+Host for `delegate_to` of oracle_services.
+
+Do not set it in inventory!
+
+#### Default value
+
+```YAML
+_orasw_meta_db_module_host_services: >-
+  {{ orasw_meta_db_module_host if _orasw_meta_db_module_delegated_services | bool else inventory_hostname }}
 ```
 
 ### _orasw_meta_standby_sid

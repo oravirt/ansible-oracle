@@ -1,6 +1,7 @@
 ---
 - name: Manage role grants (cdb)
   opitzconsulting.ansible_oracle.oracle_grants:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     role: "{{ odb.1.name }}"
     state: "{{ odb.1.state }}"
     grants: "{{ odb.1.grants | default(omit) }}"
@@ -19,14 +20,15 @@
     - roles
     - flags:
       skip_missing: true
-  environment: "{{ _oracle_env_cdb }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env_cdb }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   when:
     - orasw_meta_primary_node | bool
     - oracle_databases is defined
     - odb.0.state == 'present'
     - oracledb_facts[_oracle_db_unique_name]['state'] | default('') == 'present'
     - (odb.1.grants is defined or odb.1.object_privs is defined)
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   loop_control:
     loop_var: odb
@@ -43,6 +45,7 @@
 
 - name: Manage role grants (pdb)
   opitzconsulting.ansible_oracle.oracle_grants:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     role: "{{ opdb.1.name }}"
     state: "{{ opdb.1.state }}"
     grants: "{{ opdb.1.grants | default(omit) }}"
@@ -60,7 +63,8 @@
     - roles
     - flags:
       skip_missing: true
-  environment: "{{ _oracle_env_pdb }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env_pdb }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   when:
     - orasw_meta_primary_node | bool
     - oracle_pdbs is defined
@@ -71,7 +75,7 @@
     - >-
       oracle_databases | selectattr('oracle_db_name', 'equalto', opdb.0.cdb)
       | map(attribute='state') | list | first == 'present'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   loop_control:
     loop_var: opdb
@@ -90,6 +94,7 @@
 # @todo bug: Manage schema grants (cdb) with state: abesent not working
 - name: Manage schema grants (cdb)
   opitzconsulting.ansible_oracle.oracle_grants:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     schema: "{{ odb.1.schema }}"
     state: "{{ odb.1.state | default('present') }}"
     grants: "{{ odb.1.grants | default(omit) }}"
@@ -108,14 +113,15 @@
     - users
     - flags:
       skip_missing: true
-  environment: "{{ _oracle_env }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   when:
     - orasw_meta_primary_node | bool
     - oracle_databases is defined
     - odb.0.state == 'present'
     - oracledb_facts[_oracle_db_unique_name]['state'] | default('') == 'present'
     - (odb.1.grants is defined or odb.1.object_privs is defined)
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   loop_control:
     loop_var: odb
@@ -132,6 +138,7 @@
 
 - name: Manage schema grants (pdb)
   opitzconsulting.ansible_oracle.oracle_grants:
+    client_mode: "{{ _orasw_meta_db_module_client_mode }}"
     schema: "{{ opdb.1.schema }}"
     state: "{{ opdb.1.state }}"
     grants: "{{ opdb.1.grants | default(omit) }}"
@@ -149,7 +156,8 @@
     - users
     - flags:
       skip_missing: true
-  environment: "{{ _oracle_env_pdb }}"
+  environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env_pdb }}"
+  delegate_to: "{{ _orasw_meta_db_module_host }}"
   when:
     - orasw_meta_primary_node | bool
     - oracle_pdbs is defined
@@ -160,7 +168,7 @@
     - >-
       oracle_databases | selectattr('oracle_db_name', 'equalto', opdb.0.cdb)
       | map(attribute='state') | list | first == 'present'
-  become: true
+  become: "{{ not _orasw_meta_db_module_delegated | bool }}"
   become_user: "{{ oracle_user }}"
   loop_control:
     loop_var: opdb

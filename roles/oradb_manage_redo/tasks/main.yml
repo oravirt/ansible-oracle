@@ -12,6 +12,7 @@
 
     - name: manage redologs
       opitzconsulting.ansible_oracle.oracle_redo:
+        client_mode: "{{ _orasw_meta_db_module_client_mode }}"
         hostname: "{{ oracle_hostname }}"
         service_name: "{{ _db_service_name }}"
         port: "{{ _listener_port_cdb }}"
@@ -20,7 +21,8 @@
         mode: "{{ db_mode }}"
         size: "{{ odb.redolog_size }}"
         groups: "{{ odb.redolog_groups }}"
-      environment: "{{ _oracle_env }}"
+      environment: "{{ {} if _orasw_meta_db_module_delegated | bool else _oracle_env }}"
+      delegate_to: "{{ _orasw_meta_db_module_host }}"
       loop: "{{ oracle_databases }}"
       when:
         - orasw_meta_primary_node | bool
@@ -30,7 +32,7 @@
         - odb.state == 'present'
         - oracledb_facts[_oracle_db_unique_name]['state'] | default('') == 'present'
       become_user: "{{ oracle_user }}"
-      become: true
+      become: "{{ not _orasw_meta_db_module_delegated | bool }}"
       loop_control:
         loop_var: odb
         label: >-

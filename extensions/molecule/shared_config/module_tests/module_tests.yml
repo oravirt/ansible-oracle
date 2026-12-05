@@ -24,6 +24,7 @@
       user: "{{ mt_conn.user | default(omit) }}"
       password: "{{ mt_conn.password | default(omit) }}"
       mode: "{{ mt_conn.mode | default(omit) }}"
+      client_mode: "{{ mt_client_mode }}"
     opitzconsulting.ansible_oracle.oracle_directory: *mt_conn
     opitzconsulting.ansible_oracle.oracle_facts: *mt_conn
     opitzconsulting.ansible_oracle.oracle_grants: *mt_conn
@@ -49,8 +50,15 @@
       service_name: "{{ mt_conn.service_name }}"
       user: "{{ mt_conn.user | default(omit) }}"
       password: "{{ mt_conn.password | default(omit) }}"
-    opitzconsulting.ansible_oracle.oracle_datapatch: *mt_conn_nomode
+      client_mode: "{{ mt_client_mode }}"
     opitzconsulting.ansible_oracle.oracle_asmdg: *mt_conn_nomode
+    # no options mode and client_mode (no python-oracledb)
+    opitzconsulting.ansible_oracle.oracle_datapatch:
+      hostname: "{{ mt_hostname }}"
+      port: "{{ mt_port }}"
+      service_name: "{{ mt_conn.service_name }}"
+      user: "{{ mt_conn.user | default(omit) }}"
+      password: "{{ mt_conn.password | default(omit) }}"
   tasks:
     - name: Initialize test results
       ansible.builtin.set_fact:
