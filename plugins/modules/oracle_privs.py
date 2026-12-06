@@ -275,7 +275,7 @@ def main():
     convert_to_upper = module.params['convert_to_upper']
     re_priv = re.compile('^[A-Za-z0-9_]+[A-Za-z0-9_ ]*[A-Za-z0-9_]+$')
     re_quoted = re.compile('^"[^"]+"$')
-    re_role = re.compile('^[A-Za-z0-9_\$#\- ]+$')  # noqa W605
+    re_role = re.compile(r'^[A-Za-z0-9_\$#\- ]+$')
     re_obj_part = '("[^"]+"|[A-Za-z0-9_\\$#\\%\\- ]*)'
     re_obj = re.compile('^%s\\.%s$' % (re_obj_part, re_obj_part))
     privs = []

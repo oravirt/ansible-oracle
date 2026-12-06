@@ -114,7 +114,6 @@ def hostname_to_fqdn(hostname):
 
 
 def local_listener():
-    global srvctl, shorthostname, iscrs, vips
     args = [srvctl, 'status', 'listener']
     if iscrs:
         args += ['-n', shorthostname]
@@ -152,7 +151,6 @@ def local_listener():
 
 
 def scan_listener():
-    global srvctl, shorthostname, iscrs, networks, scans
     out = {}
     for n in networks.keys():
         output = exec_program_lines([srvctl, 'config', 'scan_listener', '-k', n])
@@ -183,7 +181,6 @@ def scan_listener():
 
 
 def get_networks():
-    global srvctl, shorthostname, iscrs
     out = {}
     item = {}
     output = exec_program_lines([srvctl, 'config', 'network'])
@@ -203,7 +200,6 @@ def get_networks():
 
 
 def get_vips():
-    global srvctl, shorthostname, iscrs
     output = exec_program_lines([srvctl, 'config', 'vip', '-n', shorthostname])
     vip = {}
     out = {}
@@ -227,7 +223,6 @@ def get_vips():
 
 
 def get_scans():
-    global srvctl, shorthostname, iscrs
     out = {}
     item = {}
     output = exec_program_lines([srvctl, 'config', 'scan', '-all'])
@@ -297,7 +292,7 @@ def main():
         version = exec_program([crsctl, 'query', 'crs', 'activeversion'])
     else:
         version = exec_program([crsctl, 'query', 'has', 'releaseversion'])
-    m = re.search('\[([0-9\.]+)\]$', version)  # noqa W605
+    m = re.search(r'\[([0-9\.]+)\]$', version)
     facts.update({'version': m.group(1)})
     # VIPS
     vips = get_vips()
