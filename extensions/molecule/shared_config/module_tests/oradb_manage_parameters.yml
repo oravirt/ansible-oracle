@@ -8,10 +8,23 @@
 # Every step runs the role twice: changed, then ok (idempotence).
 # The parameter optimizer_index_cost_adj is removed from the spfile (all SIDs) and reset in
 # memory at the beginning and at the end.
-# Last block (restart): restart_spparameter_changed: true, the role bounces the database with
-# oracle_db after a change of the static parameter sec_max_failed_login_attempts in the spfile.
-# The database is restarted 2 times (change and cleanup).
-# - Oracle Restart / Grid Infrastructure: srvctl stop/start, without Grid Infrastructure: sqlplus
+# Last block (restart): checks that the role restarts the database when a changed
+# parameter can only become active with a restart.
+# Background: a static parameter (v$parameter.issys_modifiable = FALSE) cannot be
+# changed in the running instance. ALTER SYSTEM writes the new value only to the
+# spfile, the instance keeps the old value until the next restart. With
+# restart_spparameter_changed: true the role calls oracle_db (state: restarted) after
+# a parameter change; oracle_db compares spfile and memory and restarts the database
+# only if they differ.
+# Steps:
+# 1. Set the static parameter sec_max_failed_login_attempts to a new value
+#    => restart, afterwards spfile and memory have the new value.
+#    Second run with the same value: no restart (idempotence).
+# 2. Cleanup (always): set the original value again => second restart, then remove
+#    the parameter from the spfile and open all PDBs.
+# Restart: srvctl stop/start with Oracle Restart or Grid Infrastructure, otherwise
+# sqlplus (shutdown immediate, startup).
+# The database is not available during both restarts, the block takes some minutes.
 - name: oradb_manage_parameters | variables
   ansible.builtin.set_fact:
     _mp_par: optimizer_index_cost_adj
