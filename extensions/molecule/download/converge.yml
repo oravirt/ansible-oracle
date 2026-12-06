@@ -16,9 +16,14 @@
     autoupgrade_proxy_username: "{{ download_proxy_username }}"
     autoupgrade_proxy_password: "{{ download_proxy_password }}"
     # mos_login / mos_password / mos_username: shared_config/inventory/group_vars/all/mos.yml
-    # use autoupgrade.jar from /vagrant inside the container
-    # => no copy from the Ansible controller
+    # no copy from the Ansible controller: the software is read on the target host
     oracle_sw_copy: false
+    # Initial setup: autoupgrade.jar is not yet in MOLECULE_SW_DIR (/vagrant)
+    # => download the latest version from Oracle (through the proxy) instead of copying it from oracle_stage_remote
+    autoupgrade_download_latest: true
+    # /vagrant is not writable for oracle_user (Windows mount) => download into the container
+    # The directory is created above (Create oracle_base and download directory)
+    autoupgrade_jar_filesource: "{{ autoupgrade_download_dir }}/autoupgrade.jar"
     # Java for AutoUpgrade (same package as oraords_java_rpm)
     autoupgrade_java_rpm: java-21-openjdk
     # /vagrant is a mount from the host (e.g. WSL /mnt/d) owned by another uid
