@@ -2662,3 +2662,71 @@ releases:
     - seha_standard_edition_high_availability.yml
     - yamllint_ansible_lint_compat.yml
     release_date: '2026-11-29'
+  5.2.0:
+    changes:
+      bugfixes:
+      - 'common: gnupg2 is installed before the GPG key of the EPEL repository is
+        imported. rpm_key needs gpg on the target with ansible-core 2.19 (Failed to
+        find required executable gpg2), the OL10 container image of molecule has no
+        gnupg2 (oravirt#748)'
+      - oracle_db - RAC database without option sid uses the instance of the local
+        node instead of calling srvctl with instance None. (oravirt#758)
+      - oracle_db - restart of a RAC database starts all instances again, not only
+        the local instance. (oravirt#758)
+      - oracle_db - the check for spfile parameters that need a restart compares only
+        the values of the connected instance (sid = instance name or ``*``), a RAC
+        database is no longer restarted every time. (oravirt#758)
+      - oracle_db - the check for spfile parameters that need a restart ignores ``local_listener='-oraagent-dummy-'``,
+        the value is set at runtime by the oraagent of Grid Infrastructure or Oracle
+        Restart. (oravirt#758)
+      - 'oraswgi_install: runcluvfy.yml failed for Grid Infrastructure (cluster) with
+        ''dict object has no attribute stat''. The check for runcluvfy.sh of oracle_home_gi
+        (Oracle Restart) is evaluated only when the stat task was not skipped. (oravirt#748)'
+      minor_changes:
+      - 'modules: new option client_mode (thick, thin) for all modules with a database
+        connection except oracle_db (uses sqlplus). client_mode=thin uses python-oracledb
+        in thin mode without Oracle Client libraries, e.g. to run the modules on the
+        Ansible controller with delegate_to (needs user and password, no Oracle wallet
+        and no Native Network Encryption) (oravirt#757)'
+      - 'molecule: scenario download downloads autoupgrade.jar from Oracle into the
+        container (/u01/stage) instead of copying it from MOLECULE_SW_DIR (/vagrant),
+        which does not contain it on an initial setup (oravirt#760)'
+      - 'molecule: scenario download downloads the missing gold images for all other
+        scenarios with AutoUpgrade into MOLECULE_SW_DIR (/vagrant) (oravirt#753)'
+      - 'oracle_db: runs its SQL with sqlplus of oracle_home and no longer needs python-oracledb.
+        Every statement runs in its own sqlplus session as SYS with SYSDBA over the
+        listener, the password is passed with stdin. With orasw_meta_db_module_host
+        set, the role pyoracledb is only needed on database servers with oraasm_manage_diskgroups
+        (oracle_asmdg) (oravirt#757)'
+      - oradb_manage_db - Out-of-place patching (switch of oracle_databases[].home)
+        for SEHA databases (oracle_db_type SEHA). The switch runs once on the primary
+        node, datapatch on the node with the running instance. (oravirt#748)
+      - 'orasw_meta: new variable orasw_meta_db_module_host (default empty). When
+        set (e.g. localhost), the roles oradb_facts and oradb_manage_* delegate the
+        tasks of the SQL modules to this host with client_mode=thin, so python-oracledb
+        is not needed on the database server for these roles. oracle_db (needs no
+        python-oracledb) and oracle_asmdg still run on the database server (see doc/guides/db_modules_controller.adoc)
+        (oravirt#757)'
+      - 'renovate: update black from 26.10.1 to 26.12.0 (oravirt#759)'
+      - 'renovate: update docker.io/floryn90/hugo from 0.171.0 to 0.171.1 (oravirt#762)'
+      - 'renovate: update ghcr.io/puppeteer/puppeteer from 25.19.0 to 26.0.0 (oravirt#751)'
+      - 'renovate: update molecule from 26.11.1 to 26.12.0 (oravirt#752)'
+      - 'renovate: update xmltodict from 1.0.5 to 1.0.6 (oravirt#755)'
+      - 'shell.nix: recreate venvs below .venv when the requirements file or the Python
+        interpreter changed (oravirt#754)'
+    fragments:
+    - common_gnupg2.yml
+    - db-modules-controller.yml
+    - molecule-download-autoupgrade-jar.yml
+    - molecule-download-goldimages.yml
+    - oracle_db-rac-restart.yml
+    - oracle_db-sqlplus.yml
+    - oraswgi_install_runcluvfy_cluster.yml
+    - renovate-black.yml
+    - renovate-docker.io-floryn90-hugo.yml
+    - renovate-ghcr.io-puppeteer-puppeteer.yml
+    - renovate-molecule.yml
+    - renovate-xmltodict.yml
+    - seha_oop_patching.yml
+    - shell_nix_venv_rebuild.yml
+    release_date: '2026-12-06'
