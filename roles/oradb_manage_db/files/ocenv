@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2009 # pgrep is not available on AIX, ps is used on purpose
+
 
 # shellcheck disable=SC2128
 if [[ -z "${BASH_VERSINFO}" ]]
 then
-  echo "This script MUST be sources from a current Bash shell"
+  echo "This script MUST be sourced from a current Bash shell"
   return 1
-elif [[ "${BASH_VERSINFO[0]}" -lt 3 ]]
+elif [[ "${BASH_VERSINFO[0]}" -lt 3 \
+  || ( "${BASH_VERSINFO[0]}" -eq 3 && "${BASH_VERSINFO[1]}" -lt 2 ) ]]
 then
-  echo "Bash version too old. This script cannot function in this version."
+  echo "Bash version too old (${BASH_VERSION}). This script requires Bash 3.2 or newer."
   return 1
-elif [[ "${BASH_VERSINFO[0]}" -lt 4 ]]
-then
-  echo "WARNING, this script is only tested in Bash 4 and might not work in this version"
 fi
 
 ## Allow debugging of script, including line-number information and runtime-information
@@ -45,7 +45,8 @@ fi
 # Hints (for usage end enhancements)
 #  * This script is not for execution. It must be sourced to set the environment
 #  * This script should be sourceable in bash
-#    * Testing is mainly done on bash version 4 and above
+#    * Bash 3.2 or newer is required, no Bash 4 features (e.g. ${VAR,,},
+#      associative arrays). The test suite also runs in Bash 3.2
 #  * Sourcing the script without a working TTY must not produce any output
 #    * Allows usage in CRON-jobs
 #    * Allows sourcing in .profile/.bash_profile/.bashrc without breaking
@@ -56,7 +57,10 @@ fi
 ################################################################################
 
 ## Version of this script. Simply uses the date in YYYY-MM-DD format
-GV_OCENV_VERSION="2026-02-17"
+GV_OCENV_VERSION="2026-12-07"
+## either "release" or "interim YYYY-MM-DD" with the timestamp when this script
+## was last edited
+GV_OCENV_BUILD="release"
 
 ################################################################################
 ## Environment support homogenization
@@ -71,8 +75,8 @@ then
       GC_CMD_READLINK="PwdResolvePath"
     ;;
     *)
-      printf "\e[00;31mOS Typ \"%s\" nicht unterstuetzt. Abbruch.\e[00m\n" "${GV_OS_TYPE}" 1>&2
-      exit 1
+      printf "\e[00;31mOS type \"%s\" not supported. Abort.\e[00m\n" "${GV_OS_TYPE}" 1>&2
+      return 1
     ;;
   esac
   typeset -r GC_CMD_READLINK
@@ -138,12 +142,15 @@ else
     GV_SCRIPT_DIR="$(dirname "${GV_SOURCED_SCRIPT}")"
     echo "export GV_SCRIPT_DIR=\"${GV_SCRIPT_DIR}\"" > "${HOME}/.ocenvrc"
   else
-    echo "Script base directory cannot be determined. Please configure by creating"
-    echo "the file \"\${HOME}/.ocenvrc\" containing just the following line:"
-    echo
-    echo "export GV_SCRIPT_DIR=\"/path/where/your/ocenv/file/is/located/filename\""
-    echo
-    echo "In that directory this script will create subdirectories (bin and sql)"
+    if [[ "${GV_TTY}" -eq 0 ]]
+    then
+      echo "Script base directory cannot be determined. Please configure by creating"
+      echo "the file \"\${HOME}/.ocenvrc\" containing just the following line:"
+      echo
+      echo "export GV_SCRIPT_DIR=\"/path/where/your/ocenv/file/is/located/\""
+      echo
+      echo "In that directory this script will create subdirectories (bin and sql)"
+    fi
   fi
 fi
 
@@ -151,24 +158,59 @@ if [[ -d "${GV_SCRIPT_DIR}" ]]
   then
   GV_SQL_DIR=${GV_SCRIPT_DIR}/sql/
   GV_BIN_DIR=${GV_SCRIPT_DIR}/bin/
-  if [[ -d ${GV_BIN_DIR} ]]; then export PATH="${GV_BIN_DIR}:${PATH}"; fi
+  ## Check PATH first, otherwise repeated sourcing without TTY prepends it again
+  if [[ -d "${GV_BIN_DIR}" && ":${PATH}:" != *":${GV_BIN_DIR}:"* ]]
+  then
+    export PATH="${GV_BIN_DIR}:${PATH}"
+  fi
 fi
+
+GV_DB_BACKUP_CONFIG_DIR="${GV_SCRIPT_DIR}/backupconfig/"
 
 # On AIX, this allows the installation of GNU-Tools (and rlwrap) via
 # the IBM Open Source Toolbox
-if [[ -d "/opt/freeware/bin/" ]]; then export PATH="/opt/freeware/bin/:${PATH}"; fi
+if [[ -d "/opt/freeware/bin/" && ":${PATH}:" != *":/opt/freeware/bin/:"* ]]
+then
+  export PATH="/opt/freeware/bin/:${PATH}"
+fi
 
 if [[ -z "${GV_INITIAL_VARS_SAVED}" ]]
 then
-  export ORIGINAL_SQLPATH_PRE_ENVLOAD="${SQLPATH}"
-  export ORIGINAL_ORACLE_PATH_PRE_ENVLOAD="${ORACLE_PATH}"
-  export ORIGINAL_PATH_PRE_ENVLOAD="${PATH}"
-  export ORIGINAL_LIBPATH_PRE_ENVLOAD="${LIBPATH}"
-  export ORIGINAL_LD_LIBRARY_PATH_PRE_ENVLOAD="${LD_LIBRARY_PATH}"
+  export GC_ORIGINAL_SQLPATH_PRE_ENVLOAD="${SQLPATH}"
+  export GC_ORIGINAL_ORACLE_PATH_PRE_ENVLOAD="${ORACLE_PATH}"
+  if ! (echo "${PATH}" | grep "/usr/local/bin" >/dev/null)
+  then
+    export PATH="${PATH}:/usr/local/bin"
+  fi
+  export GC_ORIGINAL_PATH_PRE_ENVLOAD="${PATH}"
+  export GC_ORIGINAL_LIBPATH_PRE_ENVLOAD="${LIBPATH}"
+  export GC_ORIGINAL_LD_LIBRARY_PATH_PRE_ENVLOAD="${LD_LIBRARY_PATH}"
 
   export GV_INITIAL_VARS_SAVED=TRUE
   declare -a GV_ENV_SPECIFIC_VARS
 fi
+
+## Translate from global variables of an earlier version
+if [[ -n "${ORIGINAL_PATH_PRE_ENVLOAD}" ]]
+then
+  export GC_ORIGINAL_SQLPATH_PRE_ENVLOAD="${ORIGINAL_SQLPATH_PRE_ENVLOAD}"
+  export GC_ORIGINAL_ORACLE_PATH_PRE_ENVLOAD="${ORIGINAL_ORACLE_PATH_PRE_ENVLOAD}"
+  export GC_ORIGINAL_PATH_PRE_ENVLOAD="${ORIGINAL_PATH_PRE_ENVLOAD}"
+  export GC_ORIGINAL_LIBPATH_PRE_ENVLOAD="${ORIGINAL_LIBPATH_PRE_ENVLOAD}"
+  export GC_ORIGINAL_LD_LIBRARY_PATH_PRE_ENVLOAD="${ORIGINAL_LD_LIBRARY_PATH_PRE_ENVLOAD}"
+fi
+
+################################################################################
+# Pipeline-functions to convert stdin to lowercase/uppercase. Replace
+# ${VAR,,} and ${VAR^^}, which are not available in Bash 3.2. Defined early,
+# because the initialization code below uses them.
+################################################################################
+to_lower() {
+  tr '[:upper:]' '[:lower:]'
+}
+to_upper() {
+  tr '[:lower:]' '[:upper:]'
+}
 
 set_nls_env_vars() {
   if [[ -n "${GV_NLS_LANG}" ]]
@@ -195,16 +237,21 @@ usage: This script must be sourced, executing it will not be of any use.
 While sourcing the script it will set the environment of the active GRID_HOME
 (if one exists). If there is none, the environment will be \"empty\".
 
-This script will create a file "${HOME}/.ocenvrc" containing a line like this:
+This script will create a file "\${HOME}/.ocenvrc" containing a line like this:
 
 export GV_SCRIPT_DIR="/path/where/your/ocenv/file/is/located"
 
 Further optional lines in this file are
 
-# The following can be used to change the base-directory used for the
-# subdirectories used by this environemnt. The default value for GV_SCRIPT_DIR
-# is the directory where the script file is sourced from.
+# The following can be used to define a SQL file that is executed at the end
+# of the login.sql file auto-generated by this script. Either an absolute path
+# or a path relative to the SQL directory (GV_SCRIPT_DIR/sql/).
 export GV_CUSTOM_LOGIN_SQL=""
+
+# The following prevents setting LINESIZE to the width of the terminal when
+# starting SQL*Plus (default: "FALSE"), LINESIZE is 200 then. "@cols" still
+# sets it to the terminal width on demand.
+export GV_SKIP_DETECT_LINESIZE="TRUE"
 
 # The following can be used to change the initial selected environment after
 # sourcing this script or re-listing the environment. The value must be the
@@ -216,8 +263,26 @@ export GV_DEFAULT_ENV_NAME=""
 export GV_NLS_LANG=AMERICAN_AMERICA.AL32UTF8
 export GV_NLS_DATE_FORMAT="YYYY-MM-DD HH24:MI:SS"
 
+# The following prevents adding or updating the alias "ocenv" in .bashrc
+# (default: enabled). To test a copy of this script without changing .bashrc,
+# set it only for one call: GV_UPDATE_OCENV_ALIAS=FALSE . /path/to/ocenv
+export GV_UPDATE_OCENV_ALIAS="FALSE"
+
+# The following can be used to configure the checks for common
+# misconfigurations shown by "sta". Databases are identified by their
+# DB_UNIQUE_NAME. In variable names it is used in upper case, every character
+# except A-Z, 0-9 and "_" is replaced by "_".
+# Disable the checks for all databases (default: enabled)
+export GV_STA_CHECKS_ENABLED="FALSE"
+# Disable the checks for single databases (DB_UNIQUE_NAMEs, space separated)
+export GV_STA_CHECKS_DISABLED_DBS="DB1 DB2"
+# Accept findings of a database (check IDs, space separated)
+export GV_STA_CHECKS_ACCEPTED_<DB_UNIQUE_NAME>="CHECK_ID1 CHECK_ID2"
+
 The variable "GV_CUSTOM_LOGIN_SQL" can be used to define a SQL file that should
 be executed at the end of the login.sql file that is auto-generated by ocenv.
+A relative path (e.g. only the file name) is relative to the SQL directory
+(GV_SCRIPT_DIR/sql/), the file is only used if it exists.
 
 Example overview:
 ===========================================================================
@@ -234,9 +299,14 @@ dynamically generated to allow setting the environment for these targets.
 While sourcing these configurations will be set
  * A login.sql will be created in
       ${GV_SQL_DIR}/sql
-   and the variables SQL_PATH and ORACLE_PATH will be defined to point to this
+   and the variables SQLPATH and ORACLE_PATH will be defined to point to this
    directory, to allow autoexecution of this script when starting SQL*Plus.
- * An alias definition \"ocenv\" will be appended to .bashrc if not present
+   It sets LINESIZE to the width of the terminal (200 without terminal,
+   disabled with GV_SKIP_DETECT_LINESIZE="TRUE"). After resizing the
+   terminal window "@cols" adjusts LINESIZE in SQL*Plus.
+ * An alias definition \"ocenv\" will be appended to .bashrc if not present,
+   or updated if it does not point to the location of this script
+   (disabled with GV_UPDATE_OCENV_ALIAS="FALSE")
  * The shell prompt has 2 lines and contains the complete working directory
    path, the name of the active environment, the current user and the hostname
    of the system.
@@ -252,6 +322,7 @@ Available commands:
   == Open Files
     * grplogs   searches files for a given regexp. Every match is prepended with
                 the last found timestamp in that file prior to the match.
+                Allows case-insensitive search with parameter "-i".
     * via       open alertlog with less/more
     * vil       open listener.ora with VI(M) (if more than one file is found,
                 a selection dialog is presented)
@@ -293,9 +364,26 @@ Available commands:
                 in the ORACLE_HOME
     * sta       print short summary for active environment. Defines variables
                 for paths and files (alertlog, etc.)
+                Checks running databases for common misconfigurations and
+                lists the findings as WARN or CRIT (configurable in .ocenvrc)
     * compatible_info
                 Shows additional information about the value of the compatible
                 parameter of the currently selected database
+    * sta_checks_info
+                Shows the findings of the checks of the last "sta" with
+                background, remedies and the lines for .ocenvrc to accept
+                them
+    * list_pdbs Lists the pluggable databases of the currently active instance
+    * list_user_sessions
+                Lists database users and active sessions on each open instance
+    * exec_on_all_sids
+                Executes the SQL statement(s) in the parameter on all running
+                instances
+    * adrci_show_control
+                Shows purge policies, last purge times and size of all
+                ADR_HOMEs in the ADR_BASE
+                Parameter 1: ADR_BASE, OPTIONAL (default: ADR_BASE of the
+                             current environment)
   == ASM and Grid Infrastructure
     * asmcmd    spawns a subshell, defines ASM environment and calls ASMCMD
                 will use "SYSDBA" as privilege if current user is not ASM owner
@@ -356,7 +444,7 @@ EOT
 
 envstatus() {
   echo "#######################################################################"
-  echo "# OCENV Version ${GV_OCENV_VERSION}"
+  echo "# OCENV Version ${GV_OCENV_VERSION} (${GV_OCENV_BUILD})"
   echo "#"
   echo "# Bash Version    : ${BASH_VERSION}"
   echo "#"
@@ -365,9 +453,20 @@ envstatus() {
   echo "# Executable Pfad : ${GV_BIN_DIR}"
   echo "#"
   echo "# Custom login.sql: ${GV_CUSTOM_LOGIN_SQL}"
+  echo "# Skip LINESIZE detection: ${GV_SKIP_DETECT_LINESIZE:-FALSE}"
   echo "#"
   echo "# Custom NLS_LANG       : ${GV_NLS_LANG}"
   echo "# Custom NLS_DATE_FORMAT: ${GV_NLS_DATE_FORMAT}"
+  echo "#"
+  echo "# Update alias ocenv    : ${GV_UPDATE_OCENV_ALIAS:-TRUE}"
+  echo "#"
+  echo "# sta checks enabled    : ${GV_STA_CHECKS_ENABLED:-TRUE}"
+  echo "# sta checks disabled   : ${GV_STA_CHECKS_DISABLED_DBS}"
+  local LV_VAR_NAME
+  for LV_VAR_NAME in $(compgen -v GV_STA_CHECKS_ACCEPTED_)
+  do
+    echo "# sta checks accepted   : ${LV_VAR_NAME#GV_STA_CHECKS_ACCEPTED_}: ${!LV_VAR_NAME}"
+  done
   echo "#######################################################################"
 }
 
@@ -381,10 +480,15 @@ are filles with information about the currently selected environment (if
 applicable):
   == Global Environment Informationen
     * GV_ALIAS_LIST                Array of all aliases generated by this script
+    * GV_DB_SID_LIST               Array of all instances with an alias
+                                   (without ASM), see "u"
+    * GV_ORA_HOME_LIST             Array of all ORACLE_HOME paths found in the
+                                   inventories, see "u"
     * GV_OS_TYPE                   Running OS
     * GV_PAGER                     less or more
     * GV_RLWRAP                    rlwrap binary, if found in PATH
     * GV_OCENV_VERSION             Version of this script
+    * GV_OCENV_BUILD               Shows if this is a release or interim version
     * GV_TTY                       Value of "0" indicates, that the session has
                                    a TTY
                                    Other values indicate an execution in batch
@@ -392,7 +496,7 @@ applicable):
 
   == Grid Infrastructure
     * GV_GRID_HOME                 ORACLE_HOME of the active Grid Infrastructure
-    * GV_ASM_SID                   ORACLE_SID der active ASM instance
+    * GV_ASM_SID                   ORACLE_SID of the active ASM instance
 
   == Database Information (active environment, if it can be determined)
     * GV_DB_FLASHBACK_ON           Status of FLASHBACK LOGGING
@@ -421,12 +525,27 @@ applicable):
     * GV_SCRIPT_DIR                Directory where ocenv is located
     * GV_CUSTOM_LOGIN_SQL          If defined, this file is executed at the
                                    end of the login.sql when starting SQL*Plus
+                                   (absolute or relative to GV_SQL_DIR)
+    * GV_SKIP_DETECT_LINESIZE      "TRUE" keeps LINESIZE 200 in SQL*Plus
+                                   instead of the terminal width ("@cols"
+                                   still works)
+    * GV_UPDATE_OCENV_ALIAS        "FALSE" keeps the alias "ocenv" in .bashrc
+                                   unchanged while sourcing
+
+  == Checks in "sta" (configuration in ~/.ocenvrc, see envhelp)
+    * GV_STA_CHECKS_ENABLED        "FALSE" disables the checks
+    * GV_STA_CHECKS_DISABLED_DBS   DB_UNIQUE_NAMEs without checks
+    * GV_STA_CHECKS_ACCEPTED_<DB>  Accepted check IDs of a database
+    * GV_STA_FINDINGS              Array of findings of the last "sta"
+                                   ("<LEVEL>|<CHECK_ID>|<message>")
+    * GV_STA_CHECK_DATA            SQL results of the checks of the last "sta"
+                                   (lines "<KEY>::<value>")
 EOT
 }
 
 set_sql_path_vars() {
-  export SQLPATH="${ORIGINAL_SQLPATH_PRE_ENVLOAD}"
-  export ORACLE_PATH="${ORIGINAL_ORACLE_PATH_PRE_ENVLOAD}"
+  export SQLPATH="${GC_ORIGINAL_SQLPATH_PRE_ENVLOAD}"
+  export ORACLE_PATH="${GC_ORIGINAL_ORACLE_PATH_PRE_ENVLOAD}"
   if [[ -d "${GV_SQL_DIR}tpt/" ]]
   then
     export SQLPATH="${GV_SQL_DIR}tpt/:${SQLPATH}"
@@ -486,22 +605,49 @@ then
   export HISTTIMEFORMAT="%F %T "
   if [[ "${USER}" == "root" ]]
   then
-    export PROMPT_COMMAND='LAST_RETCODE=$?; builtin echo -ne "\n[${GV_T_GREEN}${USER}${GV_T_WHITE}@${HOSTNAME}] [${PWD}]"; [ $LAST_RETCODE = 0 ] && builtin echo -ne "\e[$((COLUMNS - ${#LAST_RETCODE}))G\e[1;32m${LAST_RETCODE}\e[0m\n" || builtin echo -ne "\e[$((COLUMNS - ${#LAST_RETCODE}))G\e[31m${LAST_RETCODE}\e[0m\n"'
+    export PROMPT_COMMAND='LAST_RETCODE=$?; builtin echo -ne "\n[${GV_T_GREEN}${USER}${GV_T_WHITE}@${HOSTNAME}] [${PWD}]"; [[ ${LAST_RETCODE} = 0 ]] && builtin echo -ne "\e[$((COLUMNS - ${#LAST_RETCODE}))G\e[1;32m${LAST_RETCODE}\e[0m\n" || builtin echo -ne "\e[$((COLUMNS - ${#LAST_RETCODE}))G\e[31m${LAST_RETCODE}\e[0m\n"'
     export PS1="${GV_P_B_BOLD}#${GV_P_CCLR} "
     export PS2="${GV_P_B_BOLD}#${GV_P_CCLR} "
   else
-    export PROMPT_COMMAND='LAST_RETCODE=$?; builtin echo -ne "\n[${GV_T_GREEN}${USER}${GV_T_WHITE}@${HOSTNAME}] [${GV_T_RED}${ORACLE_SID}${GV_T_WHITE}] [${PWD}]"; [ $LAST_RETCODE = 0 ] && builtin echo -ne "\e[$((COLUMNS - ${#LAST_RETCODE}))G\e[1;32m${LAST_RETCODE}\e[0m\n" || builtin echo -ne "\e[$((COLUMNS - ${#LAST_RETCODE}))G\e[31m${LAST_RETCODE}\e[0m\n"'
+    export PROMPT_COMMAND='LAST_RETCODE=$?; builtin echo -ne "\n[${GV_T_GREEN}${USER}${GV_T_WHITE}@${HOSTNAME}] [${GV_T_RED}${ORACLE_SID}${GV_T_WHITE}] [${PWD}]"; [[ ${LAST_RETCODE} = 0 ]] && builtin echo -ne "\e[$((COLUMNS - ${#LAST_RETCODE}))G\e[1;32m${LAST_RETCODE}\e[0m\n" || builtin echo -ne "\e[$((COLUMNS - ${#LAST_RETCODE}))G\e[31m${LAST_RETCODE}\e[0m\n"'
     export PS1="${GV_P_B_BOLD}\$${GV_P_CCLR} "
     export PS2="${GV_P_B_BOLD}\$${GV_P_CCLR} "
   fi
 
-  if ! grep -q "^alias ocenv" ~/.bashrc
+  ## Keep the alias "ocenv" in .bashrc pointing to the current location of
+  ## this script, e.g. after the script was renamed or moved. Disabled with
+  ## GV_UPDATE_OCENV_ALIAS="FALSE", e.g. to test a copy of the script.
+  if [[ -f "${GV_SOURCED_SCRIPT}" && "$(to_upper <<< "${GV_UPDATE_OCENV_ALIAS}")" != "FALSE" ]]
   then
-    printf "\nalias ocenv='. \"%s\"'\n" "${GV_SOURCED_SCRIPT}" >> ~/.bashrc
+    LV_OCENV_ALIAS="alias ocenv='. \"${GV_SOURCED_SCRIPT}\"'"
+    if ! grep -q "^alias ocenv=" ~/.bashrc 2>/dev/null
+    then
+      printf "\n%s\n" "${LV_OCENV_ALIAS}" >> ~/.bashrc
+    elif ! grep -qxF "${LV_OCENV_ALIAS}" ~/.bashrc
+    then
+      ## No "sed -i" on AIX: write to a temporary file and copy the content
+      ## back, which keeps owner, permissions and a possible symlink of .bashrc
+      LV_BASHRC_TMP="${HOME}/.bashrc.ocenv.$$"
+      if LV_OCENV_ALIAS="${LV_OCENV_ALIAS}" awk '
+          /^alias ocenv=/ {
+            if (!v_done) {
+              print ENVIRON["LV_OCENV_ALIAS"];
+              v_done = 1;
+            }
+            next;
+          }
+          { print }' ~/.bashrc > "${LV_BASHRC_TMP}" 2>/dev/null \
+        && cat "${LV_BASHRC_TMP}" > ~/.bashrc
+      then
+        echo "Alias \"ocenv\" in ~/.bashrc updated to \"${GV_SOURCED_SCRIPT}\""
+      fi
+      rm -f "${LV_BASHRC_TMP}"
+    fi
+    unset LV_OCENV_ALIAS LV_BASHRC_TMP
   fi
 fi
 
-if [[ -z "${GV_RLWRAP}" || ! -x "${GV_RLWRAP}" ]]
+if [[ "${GV_TTY}" -eq 0 && ( -z "${GV_RLWRAP}" || ! -x "${GV_RLWRAP}" ) ]]
 then
   if [[ -x "$(command which rlwrap 2>/dev/null)" ]]
   then
@@ -518,97 +664,143 @@ then
         break;
       fi
     done <<< "$(find ~ -type f -executable -name rlwrap 2>/dev/null)"
+    unset LV_RLWRAP_BINARY
   fi
 fi
 
 mkdir -p "${GV_SQL_DIR}"
 cat > "${GV_SQL_DIR}/login.sql" <<-"EOT"
-  SET FEEDBACK   OFF
-  SET TERMOUT    OFF
-  SET TERMOUT    OFF
-  SET PAGESIZE    50
-  SET LINESIZE   200
+SET FEEDBACK   OFF
+SET TERMOUT    OFF
+SET PAGESIZE    50
+SET LINESIZE   200
 
-  DEFINE GE12 = ""
-  DEFINE LT12 = ""
-  DEFINE GE10 = ""
-  DEFINE LT10 = ""
+DEFINE GE12 = ""
+DEFINE LT12 = ""
+DEFINE GE10 = ""
+DEFINE LT10 = ""
 
-  -- Get helper-variables to allow version-dependent modification of following query
-  COL ge12 NEW_VALUE GE12
-  COL lt12 NEW_VALUE LT12
-  COL ge10 NEW_VALUE GE10
-  COL lt10 NEW_VALUE LT10
-  SELECT CASE WHEN rel <  12 THEN '--' END ge12,
-         CASE WHEN rel >= 12 THEN '--' END lt12,
-         CASE WHEN rel <  10 THEN '--' END ge10,
-         CASE WHEN rel >= 10 THEN '--' END lt10
-  FROM (SELECT RTRIM(SUBSTR(banner, INSTR(banner, 'Release ', 1, 1)+8, 2), '.') rel
-        FROM v$version
-        WHERE ROWNUM = 1);
+-- Get helper-variables to allow version-dependent modification of following query
+COL ge12 NEW_VALUE GE12
+COL lt12 NEW_VALUE LT12
+COL ge10 NEW_VALUE GE10
+COL lt10 NEW_VALUE LT10
+SELECT CASE WHEN rel <  12 THEN '--' END ge12,
+       CASE WHEN rel >= 12 THEN '--' END lt12,
+       CASE WHEN rel <  10 THEN '--' END ge10,
+       CASE WHEN rel >= 10 THEN '--' END lt10
+FROM (SELECT RTRIM(SUBSTR(banner, INSTR(banner, 'Release ', 1, 1)+8, 2), '.') rel
+      FROM v$version
+      WHERE ROWNUM = 1);
 
-  DEFINE gv_gname="IDLE> "
-  COLUMN global_name NEW_VALUE gv_gname
+DEFINE gv_gname="IDLE> "
+COLUMN global_name NEW_VALUE gv_gname
 
-  -- Query username, instance-name and (on 12c) container-name
-  -- Set SQLPROMPT to combination of the results
-  SELECT   SYS_CONTEXT('USERENV', 'SESSION_USER') || '@'||
-  &&GE12     CASE WHEN SYS_CONTEXT('USERENV','CON_NAME') != 'CDB$ROOT' THEN UPPER(SYS_CONTEXT('USERENV','CON_NAME'))
-  &&GE12     ELSE
-           SYS_CONTEXT('USERENV', 'INSTANCE_NAME')
-  &&GE12   END
-         ||CHR(10)
-         ||'SQL> ' global_name
-  FROM dual;
+-- Query username, instance-name and (on 12c) container-name
+-- Set SQLPROMPT to combination of the results
+SELECT   SYS_CONTEXT('USERENV', 'SESSION_USER') || '@'||
+&&GE12     CASE WHEN SYS_CONTEXT('USERENV','CON_NAME') != 'CDB$ROOT' THEN UPPER(SYS_CONTEXT('USERENV','CON_NAME'))
+&&GE12     ELSE
+         SYS_CONTEXT('USERENV', 'INSTANCE_NAME')
+&&GE12   END
+       ||CHR(10)
+       ||'SQL> ' global_name
+FROM dual;
 
-  SET SQLPROMPT   "&gv_gname"
+SET SQLPROMPT   "&gv_gname"
 
-  ALTER SESSION SET NLS_DATE_FORMAT="YYYY-MM-DD HH24:MI:SS";
-  ALTER SESSION SET NLS_TIMESTAMP_FORMAT="YYYY-MM-DD HH24:MI:SS.FF";
-  ALTER SESSION SET NLS_TIMESTAMP_TZ_FORMAT="YYYY-MM-DD HH24:MI:SS.FF TZR";
+ALTER SESSION SET NLS_DATE_FORMAT="YYYY-MM-DD HH24:MI:SS";
+ALTER SESSION SET NLS_TIMESTAMP_FORMAT="YYYY-MM-DD HH24:MI:SS.FF";
+ALTER SESSION SET NLS_TIMESTAMP_TZ_FORMAT="YYYY-MM-DD HH24:MI:SS.FF TZR";
 
-  -- Various columns adjustment
-  COLUMN name                       FORMAT A40
-  COLUMN tablespace_name            FORMAT A40
-  COLUMN member                     FORMAT A80
-  COLUMN file_name                  FORMAT A50
-  COLUMN sql_text                   FORMAT A100 WRAPPED
+-- Various columns adjustment
+COLUMN name                       FORMAT A40
+COLUMN tablespace_name            FORMAT A40
+COLUMN member                     FORMAT A80
+COLUMN file_name                  FORMAT A50
+COLUMN sql_text                   FORMAT A100 WRAPPED
 
-  -- Used for the SHOW ERRORS command
-  COLUMN LINE/COL                   FORMAT A8
-  COLUMN ERROR                      FORMAT A65  WORD_WRAPPED
+-- Used for the SHOW ERRORS command
+COLUMN LINE/COL                   FORMAT A8
+COLUMN ERROR                      FORMAT A65  WORD_WRAPPED
 
-  -- Used for the SHOW SGA command
-  COLUMN name_col_plus_show_sga     FORMAT A30
-  COLUMN units_col_plus_show_sga    FORMAT A15
+-- Used for the SHOW SGA command
+COLUMN name_col_plus_show_sga     FORMAT A30
+COLUMN units_col_plus_show_sga    FORMAT A15
 
-  -- Defaults for SHOW PARAMETERS
-  COLUMN name_col_plus_show_param   FORMAT A36 HEADING NAME
-  COLUMN value_col_plus_show_param  FORMAT A70 HEADING VALUE
+-- Defaults for SHOW PARAMETERS
+COLUMN name_col_plus_show_param   FORMAT A36 HEADING NAME
+COLUMN value_col_plus_show_param  FORMAT A70 HEADING VALUE
 
-  -- Defaults for SHOW RECYCLEBIN
-  COLUMN origname_plus_show_recyc   FORMAT A16 HEADING 'ORIGINAL NAME'
-  COLUMN objectname_plus_show_recyc FORMAT A30 HEADING 'RECYCLEBIN NAME'
-  COLUMN objtype_plus_show_recyc    FORMAT A12 HEADING 'OBJECT TYPE'
-  COLUMN droptime_plus_show_recyc   FORMAT A19 HEADING 'DROP TIME'
+-- Defaults for SHOW RECYCLEBIN
+COLUMN origname_plus_show_recyc   FORMAT A16 HEADING 'ORIGINAL NAME'
+COLUMN objectname_plus_show_recyc FORMAT A30 HEADING 'RECYCLEBIN NAME'
+COLUMN objtype_plus_show_recyc    FORMAT A12 HEADING 'OBJECT TYPE'
+COLUMN droptime_plus_show_recyc   FORMAT A19 HEADING 'DROP TIME'
 
-  -- Miscelaneous
-  COLUMN column_name                FORMAT A30
-  COLUMN segment_name               FORMAT A30 TRUNC
-  COLUMN program                    FORMAT A30 TRUNC
-  COLUMN what                       FORMAT A50 WORD_WRAPPED
-  COLUMN plan_plus_exp              FORMAT A100
+-- Miscelaneous
+COLUMN column_name                FORMAT A30
+COLUMN segment_name               FORMAT A30 TRUNC
+COLUMN program                    FORMAT A30 TRUNC
+COLUMN what                       FORMAT A50 WORD_WRAPPED
+COLUMN plan_plus_exp              FORMAT A100
 
-  SET FEEDBACK    ON
-  SET EXITCOMMIT OFF
-  SET VERIFY      ON
-  SET LONG     10000
-  SET TAB        OFF
-  SET TERMOUT     ON
+SET FEEDBACK    ON
+SET EXITCOMMIT OFF
+SET VERIFY      ON
+SET LONG     10000
+SET TAB        OFF
+SET TERMOUT     ON
 EOT
-if [[ -f "${GV_CUSTOM_LOGIN_SQL}" ]]
+## Helper for "cols.sql": writes "SET LINESIZE <n>" to the file given as
+## parameter. Executed with /bin/sh by the HOST command of SQL*Plus, so it does
+## not depend on the login shell of the user.
+cat > "${GV_SQL_DIR}set_linesize.sh" <<-"EOT"
+# Generated by ocenv, changes are overwritten when ocenv is sourced.
+# Writes "SET LINESIZE <n>" to the file given as parameter 1. <n> is the
+# terminal width if stdin and stdout of SQL*Plus are a terminal, otherwise 200.
+LC_TARGET_FILE="${1}"
+LV_COLS=""
+if [ -t 0 ] && [ -t 1 ]
 then
-  echo "@${GV_CUSTOM_LOGIN_SQL}" >> "${GV_SQL_DIR}/login.sql"
+  ## Linux: "columns 200;", other formats: "columns = 200;", "200 columns;"
+  LV_COLS="$(stty -a 2>/dev/null \
+    | awk 'BEGIN { RS = ";" } /columns/ && match($0, /[0-9]+/) { print substr($0, RSTART, RLENGTH); exit }')"
+fi
+case "${LV_COLS}" in
+  ''|*[!0-9]*|0) LV_COLS=200 ;;
+esac
+[ "${LV_COLS}" -gt 32767 ] && LV_COLS=32767
+echo "SET LINESIZE ${LV_COLS}" > "${LC_TARGET_FILE}"
+EOT
+## "@cols" sets LINESIZE to the current terminal width, called by login.sql
+## and manually after resizing the terminal window
+printf 'HOST /bin/sh "%s" "%s"\n@%s\n' \
+  "${GV_SQL_DIR}set_linesize.sh" "${GV_SQL_DIR}cols_tmp.sql" \
+  "${GV_SQL_DIR}cols_tmp.sql" > "${GV_SQL_DIR}cols.sql"
+## Fallback content, if HOST is not allowed (e.g. "sqlplus -R")
+echo "SET LINESIZE 200" > "${GV_SQL_DIR}cols_tmp.sql"
+## GV_SKIP_DETECT_LINESIZE="TRUE" keeps LINESIZE 200, the files above are
+## created anyway, so "@cols" can be called manually
+if [[ "$(to_upper <<< "${GV_SKIP_DETECT_LINESIZE}")" != "TRUE" ]]
+then
+  ## Hide messages of HOST (e.g. SP2-0738 with "sqlplus -R")
+  printf 'SET TERMOUT OFF\n@%s\nSET TERMOUT ON\n' "${GV_SQL_DIR}cols.sql" >> "${GV_SQL_DIR}/login.sql"
+fi
+if [[ -n "${GV_CUSTOM_LOGIN_SQL}" ]]
+then
+  ## A relative path is relative to GV_SQL_DIR
+  if [[ "${GV_CUSTOM_LOGIN_SQL}" == /* ]]
+  then
+    LV_CUSTOM_LOGIN_SQL="${GV_CUSTOM_LOGIN_SQL}"
+  else
+    LV_CUSTOM_LOGIN_SQL="${GV_SQL_DIR}${GV_CUSTOM_LOGIN_SQL}"
+  fi
+  if [[ -f "${LV_CUSTOM_LOGIN_SQL}" ]]
+  then
+    echo "@${LV_CUSTOM_LOGIN_SQL}" >> "${GV_SQL_DIR}/login.sql"
+  fi
+  unset LV_CUSTOM_LOGIN_SQL
 fi
 
 GV_LS_CMD="$(command which ls)"
@@ -672,37 +864,24 @@ is_rac() {
       return 1
     fi
   else
-    # shellcheck disable=2009 # no pgrep on AIX
-    ps -ef | grep -v grep | grep -q crsd.bin
+    ps -ef | grep -v grep | grep crsd.bin >/dev/null
     return $?
   fi
 }
 
 detect_grid_infrastructure_and_asm() {
-  local LV_IS_RAC
-  LV_IS_RAC=$(is_rac && echo TRUE || echo FALSE);
-
   GV_GRID_HOME=$(awk -F= '/crs_home/{print $2}' /etc/oracle/olr.loc 2>/dev/null)
   export GV_GRID_HOME
 
-  local LV_ASM_LINE_LIST
-  LV_ASM_LINE_LIST=$(grep '^+ASM[0-9]*:[^:]\+:.*$' /etc/oratab 2>/dev/null)
-  local LV_ASM_LINE_COUNT
-  LV_ASM_LINE_COUNT="$(echo "${LV_ASM_LINE_LIST}" | wc -l)"
-  if [[ "${LV_ASM_LINE_COUNT}" -gt 1 ]]
-  then
-    echo_tty "${GV_B_RED}More than one ASM-instance in /etc/oratab! Using only the first.${GV_CCLR}" 1>&2
-  fi
-
   ## ASM Instance from Grid Infrastructure
-  if [[ -n "${GV_GRID_HOME}" ]]
+  if [[ -n "${GV_GRID_HOME}" && -z "${GV_ASM_SID}" ]]
   then
     local LV_PROC LV_ASM_SID
     LV_PROC=$(ps -eo user,args | awk /[[:alpha:]]_smon_\\+ASM/'{printf("%s,%s\n", $1, $2)}')
     LV_ASM_SID="$(echo "${LV_PROC}" | cut -d, -f2 | cut -d_ -f3)"
     if [[ -z "${LV_ASM_SID}" ]]
     then
-      LV_ASM_SID="$("${GV_GRID_HOME}/bin/crsctl" stat res ora.asm -p -n "$(hostname | cut -d. -f1)" | grep "^GEN_USR_ORA_INST_NAME=" | cut -d= -f2)"
+      LV_ASM_SID="$(crsctl_stat_res "ora.asm.type" "GEN_USR_ORA_INST_NAME" | grep "^GEN_USR_ORA_INST_NAME=" | cut -d= -f2)"
     fi
     if [[ -n "${LV_ASM_SID}" ]]
     then
@@ -732,6 +911,7 @@ clroraenv() {
   unset GV_INSTANCE_STATUS
   unset GV_IS_CDB
   unset GV_ORACLE_SID_LC
+  local LV_VAR_NAME
   for LV_VAR_NAME in "${GV_ENV_SPECIFIC_VARS[@]}"
   do
     unset "${LV_VAR_NAME}"
@@ -742,14 +922,114 @@ clroraenv() {
   unset ORACLE_HOME
   unset ORACLE_SID
   unset GV_PDB_LIST
+  unset GV_STA_FINDINGS
+  unset GV_STA_CHECK_DATA
   unset TNS_ADMIN
-  export PATH="${ORIGINAL_PATH_PRE_ENVLOAD}"
+  unset ORACLE_UNQNAME
+  export PATH="${GC_ORIGINAL_PATH_PRE_ENVLOAD}"
+  if [[ -n "${GC_ORIGINAL_LIBPATH_PRE_ENVLOAD}" ]]
+  then
+    export LIBPATH="${GC_ORIGINAL_LIBPATH_PRE_ENVLOAD}"
+  else
+    unset LIBPATH
+  fi
+  if [[ -n "${GC_ORIGINAL_LD_LIBRARY_PATH_PRE_ENVLOAD}" ]]
+  then
+    export LD_LIBRARY_PATH="${GC_ORIGINAL_LD_LIBRARY_PATH_PRE_ENVLOAD}"
+  else
+    unset LD_LIBRARY_PATH
+  fi
 }
 add_env_specific_var() {
   if [[ -n "${1}" ]]
   then
     GV_ENV_SPECIFIC_VARS[${#GV_ENV_SPECIFIC_VARS[@]}]="${1}"
   fi
+}
+crsctl_stat_res() {
+  local LV_TYPE LV_FILTER_FIELD LV_FILTER_VALUE LV_ATTRLIST LV_ATTR
+  LV_TYPE="${1}"
+  LV_ATTRLIST="NAME,TYPE,ORACLE_HOME,DB_NAME,DB_UNIQUE_NAME,TNS_ADMIN"
+  if [[ -n "${2}" ]]
+  then
+    while read -r LV_ATTR
+    do
+      if [[ ",${LV_ATTRLIST}," != *",${LV_ATTR},"* ]]
+      then
+        LV_ATTRLIST="${LV_ATTRLIST},${LV_ATTR}"
+      fi
+    done <<< "$(echo "${2}" | tr "," "\n" | grep -E "^.+$")"
+  fi
+  LV_FILTER_FIELD="${3}"
+  LV_FILTER_VALUE="${4}"
+  if [[ -n "${LV_FILTER_FIELD}" ]] && ! echo "${LV_ATTRLIST}" | grep -w "${LV_FILTER_FIELD}" >/dev/null
+  then
+    LV_ATTRLIST="${LV_ATTRLIST},${LV_FILTER_FIELD}"
+  fi
+  local LV_CRSCTL_OUTPUT
+  ## No "-attr": crsctl 11.2 does not support it (parse error, RC 1), the
+  ## attributes are filtered in awk
+  LV_CRSCTL_OUTPUT="$("${GV_GRID_HOME}"/bin/crsctl stat res -n "${HOSTNAME%%.*}" -p | grep -v "^CRS-")"
+  echo "${LV_CRSCTL_OUTPUT}" | awk -F "="   \
+    -v "gv_type=${LV_TYPE}"                 \
+    -v "gv_filter_field=${LV_FILTER_FIELD}" \
+    -v "gv_filter_value=${LV_FILTER_VALUE}" \
+    -v "gv_attrlist=${LV_ATTRLIST}"         \
+    '
+    function write_section(){
+      if ( gv_section_found == 0 ) {
+        gv_section_found = 1;
+        for (lv_index = 0; lv_index < length(gv_section_lines); lv_index++) {
+          print gv_section_lines[lv_index];
+        }
+        print "";
+      }
+    }
+    BEGIN {
+      gv_section_type_found=1;
+      gv_section_found=1;
+      lv_count = split(gv_attrlist, lv_attrs, ",");
+      for (lv_index = 1; lv_index <= lv_count; lv_index++) {
+        gv_wanted[lv_attrs[lv_index]] = 1;
+      }
+    }
+    $0 != "" && !($1 in gv_wanted) {
+      next;
+    }
+    {
+      if ( $1 == "NAME" ) {
+        write_section();
+        delete gv_section_lines;
+        gv_section_type_found=1;
+        gv_section_found=1;
+        gv_section_lines[length(gv_section_lines)]=$0;
+        if ( $1 == gv_filter_field && $2 == gv_filter_value ) {
+          gv_section_found=0;
+        }
+      } else if ( $1 == "TYPE" && $2 == gv_type ) {
+        gv_section_type_found=0;
+        gv_section_lines[length(gv_section_lines)]=$0;
+        if ( gv_filter_field == "" ) {
+          gv_section_found=0;
+        } else if ( $1 == gv_filter_field && $2 == gv_filter_value ) {
+          gv_section_found=0;
+        }
+      } else if ( gv_section_type_found == 0 ) {
+        gv_section_lines[length(gv_section_lines)]=$0;
+        if ( $1 == gv_filter_field ) {
+          if ( $2 == gv_filter_value ) {
+            gv_section_found=0;
+          } else {
+            gv_section_found=1;
+            gv_section_type_found=1;
+          }
+        }
+      }
+    }
+    END {
+      write_section();
+    }
+    '
 }
 set_ora_home_env() {
   if [[ -z "$1" ]]
@@ -763,15 +1043,15 @@ set_ora_home_env() {
     ORACLE_BASE="$("${ORACLE_HOME}/bin/orabase")"
     export ORACLE_BASE
   fi
-  case "$(uname -s)" in
+  case "${GV_OS_TYPE}" in
     "Linux")
-      export LD_LIBRARY_PATH=${ORACLE_HOME}/lib:${ORIGINAL_LD_LIBRARY_PATH_PRE_ENVLOAD}
+      export LD_LIBRARY_PATH=${ORACLE_HOME}/lib:${GC_ORIGINAL_LD_LIBRARY_PATH_PRE_ENVLOAD}
     ;;
     "AIX")
-      export LIBPATH=${ORACLE_HOME}/lib:${ORIGINAL_LIBPATH_PRE_ENVLOAD}
+      export LIBPATH=${ORACLE_HOME}/lib:${GC_ORIGINAL_LIBPATH_PRE_ENVLOAD}
     ;;
   esac
-  export PATH=${ORACLE_HOME}/bin:${ORACLE_HOME}/OPatch:${ORIGINAL_PATH_PRE_ENVLOAD}
+  export PATH=${ORACLE_HOME}/bin:${ORACLE_HOME}/OPatch:${GC_ORIGINAL_PATH_PRE_ENVLOAD}
   unset GV_PDB_LIST
 }
 myoraenv_simple() {
@@ -791,10 +1071,6 @@ myoraenv_simple() {
     export TNS_ADMIN="${3}"
   fi
   export ORACLE_SID="${1}";
-  if ! (echo "${PATH}" | grep -q "/usr/local/bin")
-  then
-    export PATH="${PATH}:/usr/local/bin"
-  fi
   set_ora_home_env "${2}"
 }
 myoraenv() {
@@ -804,7 +1080,8 @@ myoraenv() {
     return 1
   fi
 
-  local LV_ORACLE_SID LV_CRS_OUTPUT LV_ORACLE_HOME LV_TNS_ADMIN LV_DB_NAME LV_DB_UNIQUE_NAME
+  local LV_ORACLE_SID LV_CRS_OUTPUT LV_CRS_ENV LV_ORACLE_HOME LV_TNS_ADMIN LV_DB_NAME LV_DB_UNIQUE_NAME
+  local LV_VAR_ASSIGNMENT LV_VAR_NAME
 
   LV_ORACLE_SID="${1}";
   if [[ "${LV_ORACLE_SID}" == "${GV_ASM_SID}" ]]
@@ -812,18 +1089,38 @@ myoraenv() {
     LV_ORACLE_HOME="${GV_GRID_HOME}"
   elif [[ -n "${GV_GRID_HOME}" ]]
   then
-    LV_CRS_OUTPUT="$("${GV_GRID_HOME}"/bin/crsctl stat res -p -w "((TYPE = ora.database.type) and (GEN_USR_ORA_INST_NAME = ${LV_ORACLE_SID})) -n $(hostname | cut -d. -f1)")"
+    LV_CRS_OUTPUT="$(crsctl_stat_res "ora.database.type" "ORACLE_HOME,USR_ORA_ENV,USR_ORA_DB_NAME,DB_UNIQUE_NAME" "GEN_USR_ORA_INST_NAME" "${LV_ORACLE_SID}" )"
     LV_ORACLE_HOME=$(echo "${LV_CRS_OUTPUT}" | grep "^ORACLE_HOME=" | cut -d"=" -f2)
+
     if [[ -n "${LV_ORACLE_HOME}" ]]
     then
-      LV_TNS_ADMIN=$(echo "${LV_CRS_OUTPUT}" | grep "^USR_ORA_ENV=TNS_ADMIN=" | cut -d"=" -f3)
       LV_DB_NAME=$(echo "${LV_CRS_OUTPUT}" | grep "^USR_ORA_DB_NAME=" | cut -d"=" -f2)
       LV_DB_UNIQUE_NAME=$(echo "${LV_CRS_OUTPUT}" | grep "^DB_UNIQUE_NAME=" | cut -d"=" -f2)
+      ## Split attribute USR_ORA_ENV into one "NAME=VALUE" assignment per line.
+      ## Assignments are separated by blanks.
+      LV_CRS_ENV="$(echo "${LV_CRS_OUTPUT}" | awk '
+        sub(/^USR_ORA_ENV=/, "") {
+          gsub(/ [A-Za-z_][A-Za-z0-9_]*=/, "\n&");
+          gsub(/\n /, "\n");
+          if ($0 != "") print;
+        }')"
+      LV_TNS_ADMIN="$(echo "${LV_CRS_ENV}" | awk '/^TNS_ADMIN=/{ print substr($0, 11) }')"
     fi
   fi
   if [[ -z "${LV_ORACLE_HOME}" ]]
   then
-    LV_ORACLE_HOME=$(grep "^${LV_ORACLE_SID}:" /etc/oratab | cut -d":" -f2)
+    LV_ORACLE_HOME=$(grep -m1 "^${LV_ORACLE_SID}:" /etc/oratab 2>/dev/null | cut -d":" -f2)
+  fi
+  if [[ -z "${LV_ORACLE_HOME}" ]] && is_rac
+  then
+    ## RAC: oratab often contains the DB_NAME instead of the instance name
+    ## (ORCL instead of ORCL1), like in list_sids
+    LV_ORACLE_HOME=$(grep -m1 "^${LV_ORACLE_SID%?}:" /etc/oratab 2>/dev/null | cut -d":" -f2)
+  fi
+  if [[ -z "${LV_ORACLE_HOME}" ]]
+  then
+    ## Running instance without oratab entry (and not registered in CRS)
+    LV_ORACLE_HOME="$(get_oracle_home_from_process "${LV_ORACLE_SID}")"
   fi
   if [[ -z "${LV_ORACLE_HOME}" ]]
   then
@@ -831,20 +1128,19 @@ myoraenv() {
     return 1
   fi
   myoraenv_simple "${LV_ORACLE_SID}" "${LV_ORACLE_HOME}" "${LV_TNS_ADMIN}"
-  if [[ -n "${GV_GRID_HOME}" ]]
-  then
-    ## Read environment variables from GridInfrastructure ressource configuration
-    while read -r LV_VAR_ASSIGNMENT
-    do
-      ## Make sure, that the variable actually contains something that can plausibly be a variable assignment
-      if [[ "${LV_VAR_ASSIGNMENT}" =~ .+= ]]
-      then
-        local LV_VAR_NAME="${LV_VAR_ASSIGNMENT%=*}"
-        eval "export ${LV_VAR_ASSIGNMENT}"
-        add_env_specific_var "${LV_VAR_NAME}"
-      fi
-    done <<< "$("${LV_ORACLE_HOME}"/bin/srvctl getenv database -db "${LV_DB_UNIQUE_NAME}" | grep "=")"
-  fi
+
+  ## Export environment variables from the Grid Infrastructure resource
+  ## attribute USR_ORA_ENV (same content as "srvctl getenv database")
+  while read -r LV_VAR_ASSIGNMENT
+  do
+    if [[ "${LV_VAR_ASSIGNMENT}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]
+    then
+      LV_VAR_NAME="${LV_VAR_ASSIGNMENT%%=*}"
+      # shellcheck disable=SC2163
+      export "${LV_VAR_ASSIGNMENT}"
+      add_env_specific_var "${LV_VAR_NAME}"
+    fi
+  done <<< "${LV_CRS_ENV}"
 
   if [[ -n "${LV_DB_NAME}" ]]
   then
@@ -857,8 +1153,10 @@ myoraenv() {
       export ORACLE_UNQNAME="${LV_DB_UNIQUE_NAME}"
     fi
     GV_DB_UNIQUE_NAME="${LV_DB_UNIQUE_NAME}"
-    GV_DB_UNIQUE_NAME_LC="$(echo "${GV_DB_UNIQUE_NAME}" | to_lower)"
+    GV_DB_UNIQUE_NAME_LC="$(to_lower <<< "${GV_DB_UNIQUE_NAME}")"
   fi
+  ## Check if DBAASCLI exists, if so start background job to gather configuration
+  gather_dbaascli_backup_config "${GV_DB_NAME}" "${ORACLE_SID}"
 }
 get_cs_db_unique_name_from_gi() {
   if [[ -z "${1}" ]]
@@ -878,7 +1176,7 @@ get_cs_db_unique_name_from_gi() {
   LV_DB_UNIQUE_NAME_CI="${1}";
   if [[ -n "${GV_GRID_HOME}" ]]
   then
-    LV_DB_UNIQUE_NAME=$("${GV_GRID_HOME}"/bin/crsctl stat res -p -w "((TYPE = ora.database.type))" | grep '^DB_UNIQUE_NAME=' | sort -u | grep -i "=${LV_DB_UNIQUE_NAME_CI}$" | cut -d= -f2)
+    LV_DB_UNIQUE_NAME=$(crsctl_stat_res "ora.database.type" "DB_UNIQUE_NAME" | sort -u | grep -i "=${LV_DB_UNIQUE_NAME_CI}$" | cut -d= -f2)
   fi
   if [[ -z "${LV_DB_UNIQUE_NAME}" ]]
   then
@@ -913,23 +1211,23 @@ dg() {
 }
 unalias rmanc 2>/dev/null
 rmanc() {
-  if [[ -n "${TWO_TASK}" ]]
+  local LV_DB_BACKUP_CONFIG_FILE="${GV_DB_BACKUP_CONFIG_DIR}/${ORACLE_SID}.conf"
+  local -a LV_RMAN_ENV=( ) LV_CATALOG=( nocatalog )
+  if [[ -f "${LV_DB_BACKUP_CONFIG_FILE}" ]] \
+    && grep -qi "^backupDestination=dbrs$" "${LV_DB_BACKUP_CONFIG_FILE}"
   then
-    local LV_TWO_TASK="${TWO_TASK}"
-    unset TWO_TASK
+    ## TNS_ADMIN is only set for the rman process, the shell keeps its value
+    LV_RMAN_ENV=( "TNS_ADMIN=/var/opt/oracle/dbaas_acfs/${GV_DB_NAME}/TEMP_TNS" )
+    LV_CATALOG=( catalog "/@DBRS" )
   fi
-  ${GV_RLWRAP} "${ORACLE_HOME}/bin/rman" target / "$@"
-  if [[ -n "${LV_TWO_TASK}" ]]
-  then
-    export TWO_TASK="${LV_TWO_TASK}"
-  fi
+  env "${LV_RMAN_ENV[@]}" ${GV_RLWRAP:+"${GV_RLWRAP}"} "${ORACLE_HOME}/bin/rman" target / "${LV_CATALOG[@]}" "$@"
 }
 sqlint() {
   local LV_BINARY
 
   if [[ -z "${1}" || ( "${1}" != "sqlplus" && "${1}" != "sqlcl" ) ]]
   then
-    echo "Interne Methode, erster Parameter muss \"sqlplus\" oder \"sqlcl\" sein."
+    echo "Internal method, first parameter must be \"sqlplus\" or \"sqlcl\"." 1>&2
     return 1
   fi
 
@@ -960,32 +1258,25 @@ sqlint() {
 }
 unalias sql 2>/dev/null
 sql() {
-  if [[ -n "${TWO_TASK}" ]]
-  then
-    local LV_TWO_TASK="${TWO_TASK}"
-    unset TWO_TASK
-  fi
-  sqlint "sqlplus" / as sysdba "$@"
-  if [[ -n "${LV_TWO_TASK}" ]]
-  then
-    export TWO_TASK="${LV_TWO_TASK}"
-  fi
+  (
+    sqlint "sqlplus" / as sysdba "$@"
+  )
 }
 unalias sqlcl 2>/dev/null
 sqlcl() {
-  if [[ -n "${TWO_TASK}" ]]
-  then
-    local LV_TWO_TASK="${TWO_TASK}"
-    unset TWO_TASK
-  fi
-  sqlint "sqlcl" / as sysdba "$@"
-  if [[ -n "${LV_TWO_TASK}" ]]
-  then
-    export TWO_TASK="${LV_TWO_TASK}"
-  fi
+  (
+    sqlint "sqlcl" / as sysdba "$@"
+  )
 }
 pdbsqlint() {
   local LV_PDB_NAME LV_BINARY
+  if [[ -z "${1}" || ( "${1}" != "sqlplus" && "${1}" != "sqlcl" ) ]]
+  then
+    echo "Internal method, first parameter must be \"sqlplus\" or \"sqlcl\"." 1>&2
+    return 1
+  fi
+  LV_BINARY="${1}"
+  shift
   if [[ ${#GV_PDB_LIST[@]} -eq 0 ]]
   then
     echo "Selected environment doesn't have PDBs." 1>&2
@@ -994,43 +1285,33 @@ pdbsqlint() {
   then
     echo "Connecting with only existing PDB \"${GV_PDB_LIST[*]}\"." 1>&2
     LV_PDB_NAME="${GV_PDB_LIST[*]}"
-  elif [[ -z "${1}" || ( "${1}" != "sqlplus" && "${1}" != "sqlcl" ) ]]
-  then
-    echo "Internal method, first parameter must be \"sqlplus\" or \"sqlcl\"." 1>&2
-    return 1
-  elif [[ -z "${2}" ]]
+    if [[ "${LV_PDB_NAME}" == "${1}" ]]
+    then
+      shift
+    fi
+  elif [[ -z "${1}" ]]
   then
     echo "Please provide PDB-name as first parameter." 1>&2
     echo "Possible names are:" 1>&2
     echo "${GV_PDB_LIST[@]}" | awk '{printf("   %s\n", $0)}' 1>&2
     return 1
-  elif ! in_list "${2}" "${GV_PDB_LIST[@]}"
+  elif ! in_list "${1}" "${GV_PDB_LIST[@]}"
   then
-    echo "Provided PDB '${2}' does not exist in current CDB." 1>&2
+    echo "Provided PDB '${1}' does not exist in current CDB." 1>&2
     echo "Possible names are:" 1>&2
     echo "${GV_PDB_LIST[@]}" | awk '{printf("   %s\n", $0)}' 1>&2
     echo "" 1>&2
     echo "This list is updated when setting the DB-environment" 1>&2
     return 1
+  else
+    LV_PDB_NAME="${1}"
+    shift
   fi
-  LV_PDB_NAME="${2}"
-  if [[ -n "${TWO_TASK}" ]]
-  then
-    local LV_TWO_TASK="${TWO_TASK}"
-    unset TWO_TASK
-  fi
-  LV_BINARY="${1}"
-  shift
-  export TWO_TASK="(DESCRIPTION=(ADDRESS=(PROTOCOL=BEQ)(PROGRAM=oracle)(ARGS='(DESCRIPTION=(ADDRESS=(PROTOCOL=BEQ)))'))(CONNECT_DATA=(SERVICE_NAME=${LV_PDB_NAME})))"
-  shift
+  (
+    export TWO_TASK="(DESCRIPTION=(ADDRESS=(PROTOCOL=BEQ)(PROGRAM=oracle)(ARGS='(DESCRIPTION=(ADDRESS=(PROTOCOL=BEQ)))'))(CONNECT_DATA=(SERVICE_NAME=${LV_PDB_NAME})))"
 
-  sqlint "${LV_BINARY}" "$@"
-
-  unset TWO_TASK
-  if [[ -n "${LV_TWO_TASK}" ]]
-  then
-    export TWO_TASK="${LV_TWO_TASK}"
-  fi
+    sqlint "${LV_BINARY}" "$@"
+  )
 }
 unalias pdbsql 2>/dev/null
 pdbsql() {
@@ -1043,8 +1324,7 @@ pdbsqlcl() {
 unalias asmsql 2>/dev/null
 asmsql(){
   local LV_ASM_USER LV_PRIVILEGE
-  # shellcheck disable=2009 # no pgrep on AIX
-  LV_ASM_USER="$(ps -eo user,cmd | grep "asm_[s]mon" | cut -d" " -f1)"
+  LV_ASM_USER="$(ps -eo user,args | grep "asm_[s]mon" | cut -d" " -f1)"
   if [[ "${LV_ASM_USER}" != "${USER}" ]]
   then
     LV_PRIVILEGE="sysdba"
@@ -1056,8 +1336,7 @@ asmsql(){
 unalias asmcmd 2>/dev/null
 asmcmd(){
   local LV_ASM_USER LV_PRIVILEGE
-  # shellcheck disable=2009 # no pgrep on AIX
-  LV_ASM_USER="$(ps -eo user,cmd | grep "asm_[s]mon" | cut -d" " -f1)"
+  LV_ASM_USER="$(ps -eo user,args | grep "asm_[s]mon" | cut -d" " -f1)"
   if [[ "${LV_ASM_USER}" != "${USER}" ]]
   then
     LV_PRIVILEGE="sysdba"
@@ -1065,6 +1344,165 @@ asmcmd(){
     LV_PRIVILEGE="sysasm"
   fi
   (myoraenv_simple "${GV_ASM_SID}" "${GV_GRID_HOME}" && ${GV_RLWRAP} "${ORACLE_HOME}/bin/asmcmd" --privilege "${LV_PRIVILEGE}" -p "$@");
+}
+unalias adrci_show_control 2>/dev/null
+################################################################################
+# Show the purge configuration ("show control") of all ADR_HOMEs in an ADR_BASE
+#
+# Parameters: $1 - ADR_BASE, OPTIONAL. Defaults to the ADR_BASE adrci derives
+#                  from the current environment
+################################################################################
+adrci_show_control() {
+  local LV_ADRCI LV_ADR_BASE LV_ADR_HOME LV_RECORD LV_DU_OUTPUT LV_DU_KB
+  local -a LV_ADR_HOMES=( ) LV_RECORDS=( )
+
+  if [[ -z "${ORACLE_HOME}" || ! -x "${ORACLE_HOME}/bin/adrci" ]]
+  then
+    echo "No ORACLE_HOME containing adrci is set. Set an environment first." 1>&2
+    return 1
+  fi
+  LV_ADRCI="${ORACLE_HOME}/bin/adrci"
+
+  if [[ -n "${1}" ]]
+  then
+    LV_ADR_BASE="${1%/}"
+  else
+    ## Output format: ADR base is "/u01/app/oracle"
+    LV_ADR_BASE="$("${LV_ADRCI}" exec="show base" 2>/dev/null | awk -F'"' '/^ADR base is/{print $2}')"
+  fi
+  if [[ -z "${LV_ADR_BASE}" || ! -d "${LV_ADR_BASE}" ]]
+  then
+    echo "Cannot determine ADR_BASE or directory \"${LV_ADR_BASE}\" does not exist." 1>&2
+    return 1
+  fi
+
+  ## ADR_HOMEs are listed relative to the ADR_BASE and always start with "diag/"
+  while read -r LV_ADR_HOME
+  do
+    if [[ "${LV_ADR_HOME}" == diag/* ]]
+    then
+      LV_ADR_HOMES+=( "${LV_ADR_HOME}" )
+    fi
+  done <<< "$("${LV_ADRCI}" exec="set base ${LV_ADR_BASE}; show homes" 2>/dev/null)"
+
+  echo "ADR_BASE: ${LV_ADR_BASE}"
+  echo
+  if [[ "${#LV_ADR_HOMES[@]}" -eq 0 ]]
+  then
+    echo "No ADR_HOMEs found."
+    return 0
+  fi
+
+  ## "show control" supports only a single ADR_HOME, so adrci is called once
+  ## per ADR_HOME. The output is a table with fixed-width columns whose widths
+  ## are defined by the line of dashes below the header. Timestamps contain
+  ## blanks and may be empty, so the columns are cut by position.
+  ## Each ADR_HOME results in one tab-separated record: 6 fields if control
+  ## data was found, otherwise 3 fields (ADR_HOME, message, size).
+  for LV_ADR_HOME in "${LV_ADR_HOMES[@]}"
+  do
+    ## ADR_SIZE is not part of "show control" in all versions (e.g. 19c), so
+    ## the size is determined from the filesystem as fallback. Incomplete
+    ## results (e.g. due to missing permissions) are discarded.
+    LV_DU_KB=""
+    if LV_DU_OUTPUT="$(du -sk "${LV_ADR_BASE}/${LV_ADR_HOME}" 2>/dev/null)"
+    then
+      LV_DU_KB="${LV_DU_OUTPUT%%[[:space:]]*}"
+    fi
+    LV_RECORD="$("${LV_ADRCI}" exec="set base ${LV_ADR_BASE}; set homepath ${LV_ADR_HOME}; show control" 2>&1 \
+      | awk -v v_home="${LV_ADR_HOME}" -v v_du_kb="${LV_DU_KB}" '
+        function trim(p_str) {
+          gsub(/^[[:space:]]+|[[:space:]]+$/, "", p_str);
+          return p_str;
+        }
+        function format_hours(p_hours) {
+          return (p_hours == "") ? "-" : sprintf("%sh (%dd)", p_hours, p_hours / 24);
+        }
+        function format_time(p_time) {
+          ## cut fractional seconds and time zone
+          return (p_time == "") ? "never" : substr(p_time, 1, 19);
+        }
+        ## The ADR_HOME exists, but its control record is missing
+        /^0 rows fetched/ {
+          v_no_rows = 1;
+        }
+        ## adrci reports an error stack from generic to specific, so the last
+        ## message is kept (e.g. DIA-48191 for missing permissions)
+        /(DIA|ORA)-[0-9]+/ {
+          v_msg = trim($0);
+        }
+        /^ADRID[[:space:]]/ {
+          v_header = $0;
+          next;
+        }
+        v_header != "" && v_dashes == "" && /^-/ {
+          v_dashes = $0;
+          next;
+        }
+        v_dashes != "" && v_data == "" && /[^[:space:]]/ {
+          v_data = $0;
+        }
+        END {
+          v_size = "-";
+          if (v_du_kb != "") {
+            v_size = sprintf("%.0f", v_du_kb / 1024);
+          }
+          if (v_data == "") {
+            if (v_no_rows) {
+              v_msg = "no control record, run MIGRATE SCHEMA";
+            } else if (v_msg == "") {
+              v_msg = "no control data";
+            }
+            printf("%s\t%s\t%s\n", v_home, v_msg, v_size);
+            exit 0;
+          }
+          v_pos = 1;
+          while (match(substr(v_dashes, v_pos), /-+/)) {
+            v_start = v_pos + RSTART - 1;
+            v_len = RLENGTH;
+            a_col[trim(substr(v_header, v_start, v_len))] = trim(substr(v_data, v_start, v_len));
+            v_pos = v_start + v_len;
+          }
+          if (a_col["ADR_SIZE"] != "") {
+            v_size = sprintf("%.0f", a_col["ADR_SIZE"] / 1048576);
+          }
+          printf("%s\t%s\t%s\t%s\t%s\t%s\n", v_home,
+                 format_hours(a_col["SHORTP_POLICY"]), format_hours(a_col["LONGP_POLICY"]),
+                 format_time(a_col["LAST_AUTOPRG_TIME"]), format_time(a_col["LAST_MANUPRG_TIME"]),
+                 v_size);
+        }')"
+    LV_RECORDS+=( "${LV_RECORD}" )
+  done
+
+  printf "%s\n" "${LV_RECORDS[@]}" | awk -F'\t' '
+    function dashes(p_len,    v_str) {
+      v_str = sprintf("%" p_len "s", "");
+      gsub(/ /, "-", v_str);
+      return v_str;
+    }
+    {
+      a_line[NR] = $0;
+      if (length($1) > v_width) {
+        v_width = length($1);
+      }
+    }
+    END {
+      if (v_width < 8) {
+        v_width = 8;
+      }
+      v_fmt = "%-" v_width "s  %-13s  %-13s  %-19s  %-19s  %11s\n";
+      printf(v_fmt, "ADR_HOME", "SHORTP_POLICY", "LONGP_POLICY", "LAST_AUTOPRG_TIME", "LAST_MANUPRG_TIME", "ADR_SIZE_MB");
+      printf(v_fmt, dashes(v_width), dashes(13), dashes(13), dashes(19), dashes(19), dashes(11));
+      for (v_idx = 1; v_idx <= NR; v_idx++) {
+        v_nf = split(a_line[v_idx], a_field, "\t");
+        if (v_nf == 3) {
+          ## message spans the 4 columns between ADR_HOME and ADR_SIZE_MB
+          printf("%-" v_width "s  %-70s  %11s\n", a_field[1], substr(a_field[2], 1, 70), a_field[3]);
+        } else {
+          printf(v_fmt, a_field[1], a_field[2], a_field[3], a_field[4], a_field[5], a_field[6]);
+        }
+      }
+    }'
 }
 unalias asmdu 2>/dev/null
 asmdu() {
@@ -1120,14 +1558,17 @@ asmdu() {
   if ! is_asm_running
   then
     echo "No running ASM found. Abort."
-    exit 3
+    return 3
   fi
 
   typeset LV_DG_LIST LV_LIST_SUBDIRS
   # Manage parameters
+
+  local LV_LSDG_OUTPUT
+  LV_LSDG_OUTPUT="$(asmcmd lsdg)"
   if [[ -z "${LV_BASEDIR%/}" ]]
   then # No directory provided, will check all the DG
-    LV_DG_LIST=$(asmcmd lsdg | grep -v State | awk '{print $NF}' | sed 's|/||' )
+    LV_DG_LIST=$(echo "${LV_LSDG_OUTPUT}" | grep -v State | awk '{print $NF}' | sed 's|/||' )
     LV_LIST_SUBDIRS="No" # Do not show the subdirectories details if no directory is specified
   else
     #
@@ -1138,7 +1579,7 @@ asmdu() {
   LV_DG_LIST="$(echo "${LV_DG_LIST}" | tr '\n' ' ')"
 
   # Show DG overview
-  asmcmd lsdg | sed 's|/$||' | awk -v DG_LIST="${LV_DG_LIST}" -v W="${LC_WARNING}" -v C="${LC_CRITICAL}" '
+  echo "${LV_LSDG_OUTPUT}" | sed 's|/$||' | awk -v DG_LIST="${LV_DG_LIST}" -v W="${LC_WARNING}" -v C="${LC_CRITICAL}" '
     BEGIN {
       COLOR_BEGIN = "\033[1;" ;
       COLOR_END = "\033[m" ;
@@ -1229,7 +1670,7 @@ asmdu() {
             WHERE UPPER(full_alias_path) LIKE UPPER('+${LV_BASEDIR}%'))
       GROUP BY base_path, sub_item
       ORDER BY base_path, sub_item
-      " | awk -v D="$LV_BASEDIR" '
+      " | awk -v D="${LV_BASEDIR}" '
       BEGIN {
         printf("\n\t\t%40s\n\n", D " subdirectories size") ;
         printf("%33s%16s%16s\n", "Subdir", "Used MB", "Mirror MB") ;
@@ -1250,14 +1691,16 @@ unalias crsstat 2>/dev/null
 crsstat(){
   if [[ -z "${GV_GRID_HOME}" ]]
   then
-    echo "Kein GRID_HOME und damit keine Grid Infrastructure gefunden."
+    echo "No GRID_HOME found, Grid Infrastructure is not installed."
     return 0
   fi
   (
     set_ora_home_env "${GV_GRID_HOME}" || return 1
     LV_COLS=$(tput cols)
-    LV_MAX_NAME_LEN=$(crsctl status resource -t | grep -v -e "^[[:space:]]" -e "^--" -e "^Local Resources" -e "^Cluster Resources" -e "^Name " | wc -L)
-    crsctl status resource -v | awk -v v_line_len="${LV_COLS}" -v v_name_len="${LV_MAX_NAME_LEN}" -F= '
+
+    LV_CRS_OUTPUT="$(crsctl status resource -v)"
+    LV_MAX_NAME_LEN=$(echo "${LV_CRS_OUTPUT}" | awk -F= '/^NAME=/ && length($2) > v_max { v_max = length($2) } END { print v_max + 0 }')
+    echo "${LV_CRS_OUTPUT}" | awk -v v_line_len="${LV_COLS}" -v v_name_len="${LV_MAX_NAME_LEN}" -F= '
       BEGIN {
         v_crt="\033[00;31m";
         v_wrn="\033[01;33m";
@@ -1396,19 +1839,22 @@ edu() {
   IFS=$'\n'
   if [[ $# -eq 0 || ( $# -eq 1 && -d "$1" ) ]]
   then
-    local LV_DIR LV_PREFIX
-    LV_DIR="${PWD}"
+    local LV_DIR LV_PREFIX LV_ELEM LV_MOUNT_POINTS
+    LV_DIR="$(pwd -P)"
     if [[ $# -eq 1 ]]
     then
-      LV_PREFIX="${1}/"
-      LV_DIR="${1}"
+      LV_PREFIX="${1%/}/"
+      LV_DIR="$(cd "${1}" && pwd -P)"
     fi
-    local LV_ACT_FS
-    LV_ACT_FS="$(df -P "${LV_DIR}" | awk 'NR>1{print $NF}')"
+    ## A direct sub-element is on another filesystem only if it is a mount
+    ## point itself. Read all mount points once instead of calling "df" for
+    ## every element. Each mount point is enclosed in newlines, so it can be
+    ## matched as a whole line.
+    LV_MOUNT_POINTS=$'\n'"$(df -P 2>/dev/null | awk 'NR>1{print $NF}')"$'\n'
     while read -r LV_ELEM
     do
-      LV_ELEM_FS="$(df -P "${LV_DIR}/${LV_ELEM}" | awk 'NR>1{print $NF}')"
-      if [[ "${LV_ELEM_FS}" == "${LV_ACT_FS}" ]]
+      if [[ -n "${LV_ELEM}" \
+        && "${LV_MOUNT_POINTS}" != *$'\n'"${LV_DIR%/}/${LV_ELEM}"$'\n'* ]]
       then
         LV_FILEDIR_LIST[${#LV_FILEDIR_LIST[@]}]="${LV_PREFIX}${LV_ELEM}"
       fi
@@ -1453,7 +1899,7 @@ edf() {
   local LV_THRESHOLD_CRIT=95
   local LV_THRESHOLD_WARN=85
 
-  if [[ "$(uname -s)" == "AIX" ]] && ! (command which df 2>/dev/null| grep -q "/opt/freeware/")
+  if [[ "${GV_OS_TYPE}" == "AIX" ]] && ! (command which df 2>/dev/null| grep "/opt/freeware/" >/dev/null)
   then
     local LV_DF="df -Pg"
   else
@@ -1508,14 +1954,15 @@ gdf() {
 }
 unalias vit 2>/dev/null
 vit() {
-  unset LV_FILE_ARR
+  local -a LV_FILE_ARR
+  local LV_FILE
   # widely unknown, this is a possible location
-  if [[ -f ${HOME}/.tnsnames.ora ]]
+  if [[ -f "${HOME}/.tnsnames.ora" ]]
   then
     LV_FILE_ARR[${#LV_FILE_ARR[@]}]="${HOME}/.tnsnames.ora"
   fi
   # TNS_ADMIN variable might be used to force a directory for SQLnet files
-  if [[ -n "${TNS_ADMIN}" && -f ${TNS_ADMIN}/tnsnames.ora ]] && ! in_list "${TNS_ADMIN}/tnsnames.ora" "${LV_FILE_ARR[@]}"
+  if [[ -n "${TNS_ADMIN}" && -f "${TNS_ADMIN}/tnsnames.ora" ]] && ! in_list "${TNS_ADMIN}/tnsnames.ora" "${LV_FILE_ARR[@]}"
   then
     LV_FILE_ARR[${#LV_FILE_ARR[@]}]="${TNS_ADMIN}/tnsnames.ora"
   fi
@@ -1525,7 +1972,7 @@ vit() {
     LV_FILE_ARR[${#LV_FILE_ARR[@]}]="/etc/tnsnames.ora"
   fi
   # most installations still use this default path
-  if [[ -f ${ORACLE_HOME}/network/admin/tnsnames.ora ]] && ! in_list "${ORACLE_HOME}/network/admin/tnsnames.ora" "${LV_FILE_ARR[@]}"
+  if [[ -f "${ORACLE_HOME}/network/admin/tnsnames.ora" ]] && ! in_list "${ORACLE_HOME}/network/admin/tnsnames.ora" "${LV_FILE_ARR[@]}"
   then
     LV_FILE_ARR[${#LV_FILE_ARR[@]}]="${ORACLE_HOME}/network/admin/tnsnames.ora"
   fi
@@ -1539,14 +1986,12 @@ vit() {
   done <<< "$(grep -v -e '^[[:space:]]*$' -e '^[ ]*#' -e '^[*]:' /etc/oratab 2>/dev/null | awk -F: '{printf("%s/network/admin/tnsnames.ora\n", $2);}' | sort -u)"
   if [[ "${#LV_FILE_ARR[@]}" -eq 0 ]]
   then
-    echo "Keine tnsnames.ora gefunden."
+    echo "No tnsnames.ora found."
   elif [[ "${#LV_FILE_ARR[@]}" -eq 1 ]]
   then
     vi "${LV_FILE_ARR[@]}"
   else
-    local PS3_SAVE="${PS3}"
-    PS3="Bitte zu editierende tnsnames.ora auswaehlen (CTRL-C um abzubrechen): "
-    export PS3
+    local PS3="Select tnsnames.ora to edit (CTRL-C to cancel): "
     select LV_FILE in "${LV_FILE_ARR[@]}"
     do
       if [[ -n "${LV_FILE}" ]]
@@ -1555,34 +2000,32 @@ vit() {
         break;
       fi
     done
-    PS3="${PS3_SAVE}"
-    export PS3
   fi
-  unset LV_FILE_ARR
 }
 unalias vil 2>/dev/null
 vil() {
-  unset LV_FILE_ARR
-  if [[ -f ${HOME}/.listener.ora ]]
+  local -a LV_FILE_ARR
+  local LV_FILE
+  if [[ -f "${HOME}/.listener.ora" ]]
   then
     LV_FILE_ARR[${#LV_FILE_ARR[@]}]="${HOME}/.listener.ora"
   fi
-  if [[ -n "${TNS_ADMIN}" && -f ${TNS_ADMIN}/listener.ora ]]
+  if [[ -n "${TNS_ADMIN}" && -f "${TNS_ADMIN}/listener.ora" ]] && ! in_list "${TNS_ADMIN}/listener.ora" "${LV_FILE_ARR[@]}"
   then
     LV_FILE_ARR[${#LV_FILE_ARR[@]}]="${TNS_ADMIN}/listener.ora"
   fi
-  if [[ -f /etc/listener.ora ]]
+  if [[ -f /etc/listener.ora ]] && ! in_list "/etc/listener.ora" "${LV_FILE_ARR[@]}"
   then
     LV_FILE_ARR[${#LV_FILE_ARR[@]}]="/etc/listener.ora"
   fi
   while read -r LV_FILE
   do
-    if [[ -e "${LV_FILE}" ]]
+    if [[ -e "${LV_FILE}" ]] && ! in_list "${LV_FILE}" "${LV_FILE_ARR[@]}"
     then
       LV_FILE_ARR[${#LV_FILE_ARR[@]}]="${LV_FILE}"
     fi
   done <<< "$(grep -v -e '^[[:space:]]*$' -e '^[ ]*#' -e '^[*]:' /etc/oratab 2>/dev/null | awk -F: '{printf("%s/network/admin/listener.ora\n", $2);}' | sort -u)"
-  if [[ -f ${ORACLE_HOME}/network/admin/listener.ora ]]
+  if [[ -f "${ORACLE_HOME}/network/admin/listener.ora" ]]
   then
     if ! in_list "${ORACLE_HOME}/network/admin/listener.ora" "${LV_FILE_ARR[@]}"
     then
@@ -1591,14 +2034,12 @@ vil() {
   fi
   if [[ "${#LV_FILE_ARR[@]}" -eq 0 ]]
   then
-    echo "Keine listener.ora gefunden."
+    echo "No listener.ora found."
   elif [[ "${#LV_FILE_ARR[@]}" -eq 1 ]]
   then
     vi "${LV_FILE_ARR[@]}"
   else
-    local PS3_SAVE="${PS3}"
-    PS3="Bitte zu editierende listener.ora auswaehlen (CTRL-C um abzubrechen): "
-    export PS3
+    local PS3="Select listener.ora to edit (CTRL-C to cancel): "
     select LV_FILE in "${LV_FILE_ARR[@]}"
     do
       if [[ -n "${LV_FILE}" ]]
@@ -1607,31 +2048,53 @@ vil() {
         break;
       fi
     done
-    PS3="${PS3_SAVE}"
-    export PS3
   fi
-  unset LV_FILE_ARR
 }
 hugepageinfo() {
   awk '
     /Hugepagesize:/{p=$2}
-    / 0 /{next}/ kB$/{
-      v[sprintf("%9d GB %-s",int($2/1024/1024),$0)]=$0;
+    / 0 /{
+      if ( $0 !~ /HugePage/) {
+        next
+      }
+    }
+    / kB$/{
+      v[sprintf("%d;%9d GB %-s", $2, int($2/1024/1024),$0)]=$0;
       next
     }
-    {h[$0]=$2}
+    {
+      h[$0]=$2;
+    }
     END{
       for(k in v) print k;
-      for (k in h) print sprintf("%9d GB %-s",p*h[k]/1024/1024,k)
-    }' /proc/meminfo|sort -nr|grep --color=auto -iE "^|(HugePage)[^:]*";
+      for (k in h) print sprintf("%d;%9d GB %-s", p*h[k], p*h[k]/1024/1024, k);
+    }' /proc/meminfo | sort -nr | sed -e 's/[[:digit:]]*;//g' \
+      | grep --color=auto -iE "^|[^[:space:]]*(HugePage)[^:]*";
 }
 grplogs() {
+  local LV_MATCH_CASEINSENSITIVE LV_LINE_FOR_GREP LV_REGEXP
+  if [[ "${1}" == "-i" ]]
+  then
+    LV_MATCH_CASEINSENSITIVE=yes
+    # shellcheck disable=SC2016
+    LV_LINE_FOR_GREP='tolower($0)'
+    shift
+  else
+    LV_MATCH_CASEINSENSITIVE=no
+    # shellcheck disable=SC2016
+    LV_LINE_FOR_GREP='$0'
+  fi
   if [[ "$#" -lt 2 ]]
   then
-    echo "usage: grplogs <REGEXP> <LIST_OF_FILES>"
+    echo "usage: grplogs [-i] <REGEXP> <LIST_OF_FILES>"
     return 1
   fi
-  local LV_REGEXP="$1"
+  if [[ "${LV_MATCH_CASEINSENSITIVE}" == "yes" ]]
+  then
+    LV_REGEXP="$(to_lower <<< "${1}")"
+  else
+    LV_REGEXP="$1"
+  fi
   shift
   (
     for LV_FILENAME in "$@"
@@ -1639,7 +2102,7 @@ grplogs() {
       echo "STARTING_WITH_NEW_FILE ${LV_FILENAME}"
       if [[ ${LV_FILENAME} =~ ^.*\.gz$ ]]
       then
-        gunzip --to-stdout "${LV_FILENAME}"
+        gunzip -c "${LV_FILENAME}"
       else
         cat "${LV_FILENAME}"
       fi
@@ -1658,19 +2121,19 @@ grplogs() {
       search_date_regex = search_date_regex"|....-..-..T..:..:..\\....\\+..:.."
       search_date_regex = search_date_regex"|....-..-..T..:..:..\\.......\\+..:..)$";
       v_date = "";
-      v_date_printed = 0;
-      v_date_NR = -1;
     }
     /^STARTING_WITH_NEW_FILE / {
-      v_filename=$2
+      v_filename = substr($0, 24);
+      v_date = "";
+      v_lineno = 0;
+      next;
     }
     {
+      v_lineno += 1;
       if ( $0 ~ search_date_regex) {
         v_date = $0;
-        v_date_printed = 0;
-        v_date_NR = NR;
-      } else if ( $0 ~ search_ora_regex ) {
-        myprint(v_filename, NR, v_date, $0);
+      } else if ( '${LV_LINE_FOR_GREP}' ~ search_ora_regex ) {
+        myprint(v_filename, v_lineno, v_date, $0);
       }
     }
   '
@@ -1686,7 +2149,7 @@ rotate_file() {
     return 1
   fi
   local LV_TIMESTAMP
-  LV_TIMESTAMP="$(date +%F_%T)"
+  LV_TIMESTAMP="$(date +%Y-%m-%d_%H:%M:%S)"
   local LV_TARGET="${LV_SOURCE}.${LV_TIMESTAMP}"
   if [[ -f "${LV_SOURCE}" ]]
   then
@@ -1753,7 +2216,7 @@ bkup_api_list_jobs () {
       LV_LINE_FILTER=""
     ;;
   esac
-  /var/opt/oracle/bkup_api/bkup_api --dbname="${GV_DB_UNIQUE_NAME}" list jobs | awk -v cnt=10 'BEGIN{v_list_started=0} /^UUID/{v_list_started=1; v_head=$0} '"${LV_LINE_FILTER}"'{if (v_list_started==1) {v_buffer=v_buffer RS $0}} v_buffer~/(\n.*){'"${P_LINE_COUNT}"'}/{sub(/[^\n]*\n/,"",v_buffer)} END{print v_head; print v_buffer}'
+  /var/opt/oracle/bkup_api/bkup_api --dbname="${GV_DB_UNIQUE_NAME}" list jobs | awk -v "cnt=${P_LINE_COUNT}" 'BEGIN{v_list_started=0} /^UUID/{v_list_started=1; v_head=$0} '"${LV_LINE_FILTER}"'{if (v_list_started==1) {v_buffer=v_buffer RS $0}} v_buffer ~ ("(\n.*){" cnt "}"){sub(/[^\n]*\n/,"",v_buffer)} END{print v_head; print v_buffer}'
 }
 bkup_api_last_job () {
   local P_BACKUP_TYPE LV_UUID
@@ -1800,14 +2263,14 @@ bkup_api_last_job () {
 # Output: The index at which the first value is found in the rest of the values
 #         is written to stdout.
 #         Example
-#           "in_list_index wert ein wert"
+#           "in_list_index value a value"
 #         will return "0" and write "1" to stdout
 #         Example
-#           "in_list_index wert nicht gefunden"
+#           "in_list_index value not found"
 #         will return "1" and write "-1" to stdout
 ################################################################################
 in_list_index() {
-  local LV_SEARCH LV_INDEX=0
+  local LV_SEARCH LV_INDEX=0 LV_ELEM
   LV_SEARCH="$1"
   shift
   for LV_ELEM in "$@"
@@ -1834,15 +2297,7 @@ in_list_index() {
 # Output: NONE
 ################################################################################
 in_list() {
-  local LV_INDEX
-  LV_INDEX="$(in_list_index "$@")"
-  return $?
-}
-################################################################################
-# Pipeline-function to convert stdin to lowercase
-################################################################################
-to_lower() {
-  tr '[:upper:]' '[:lower:]'
+  in_list_index "$@" &>/dev/null
 }
 ################################################################################
 # Quickly list all running instances
@@ -1850,7 +2305,7 @@ to_lower() {
 # Prerequisites: None
 ################################################################################
 get_running_sids() {
-  ps -eo user,args | awk '/[[:alpha:]]_smon_[[:alnum:]]/{split($2, a, "_"); print a[3];}' | sort -u
+  ps -eo args | grep "[[:alpha:]]_smon_[[:alnum:]]" | cut -d_ -f3- | sort -u
 }
 ################################################################################
 # Find out if database-instance is running by looking for ora_smon process
@@ -1862,8 +2317,103 @@ get_running_sids() {
 is_db_running() {
   local LV_ORACLE_SID
   LV_ORACLE_SID=$1
-  # shellcheck disable=2009 # no pgrep on AIX
-  ps -ef | grep -q -E -w "(ora|xe|db)_smon_${LV_ORACLE_SID}"
+  ps -ef | grep -E -w "(ora|xe|db)_smon_${LV_ORACLE_SID}" >/dev/null
+}
+################################################################################
+# Print the output of "ps ewww <pid>" executed with the GID of the process as
+# effective GID ("sg", Linux only). On Linux the environment of a process is
+# only readable if the real, effective and saved UID of the process match the
+# UID of the reader and its real, effective and saved GID match the effective
+# GID of the reader. Supplementary groups are not sufficient.
+# "sg" is only used if it does not ask for a password: the user must be a
+# member of the group in the group database (the check of "sg") or have it as
+# primary group in the passwd database. As additional protection "sg" runs
+# without controlling terminal ("setsid") and with stdin from /dev/null.
+# Returns 1 without calling "sg" if the preconditions are not met, e.g. if
+# the GIDs of the process differ (setgid oracle binary with role separation).
+#
+# Parameter 1: PID
+################################################################################
+ps_ewww_with_process_gid() {
+  local LC_PID="${1}"
+  local LV_USER LV_GID LV_GROUP
+  [[ "${GV_OS_TYPE}" == "Linux" && "${LC_PID}" =~ ^[0-9]+$ ]] || return 1
+  command -v sg >/dev/null 2>&1 || return 1
+  command -v setsid >/dev/null 2>&1 || return 1
+  ## sg is not needed if the process already has the effective GID of the
+  ## current shell
+  LV_GID="$(ps -o ruid=,euid=,suid=,rgid=,egid=,sgid= -p "${LC_PID}" 2>/dev/null \
+    | awk -v v_uid="$(id -u)" -v v_egid="$(id -g)" '
+      NF == 6 && $1 == v_uid && $2 == v_uid && $3 == v_uid \
+        && $4 == $5 && $4 == $6 && $4 != v_egid {
+        print $4;
+        exit;
+      }')"
+  [[ -n "${LV_GID}" ]] || return 1
+  LV_USER="$(id -un)"
+  LV_GROUP="$(getent group "${LV_GID}" 2>/dev/null \
+    | awk -F: -v v_user="${LV_USER}" \
+        -v v_passwd_gid="$(getent passwd "${LV_USER}" 2>/dev/null | cut -d: -f4)" '
+      {
+        v_member = ($3 == v_passwd_gid);
+        v_count = split($4, a_members, ",");
+        for (v_idx = 1; v_idx <= v_count; v_idx++) {
+          if (a_members[v_idx] == v_user) {
+            v_member = 1;
+          }
+        }
+        if (v_member && $1 != "") {
+          print $1;
+        }
+        exit;
+      }')"
+  [[ -n "${LV_GROUP}" ]] || return 1
+  setsid sg "${LV_GROUP}" -c "ps ewww ${LC_PID}" </dev/null 2>/dev/null
+}
+################################################################################
+# Print the ORACLE_HOME of a running instance from the environment of its
+# smon process ("ps ewww", Linux and AIX; on AIX "eww" truncates at LINE_MAX
+# characters, Linux treats "www" like "ww"). The environment of a process is
+# only readable for its OS user (Linux: also with the GID of the process as
+# effective GID, see ps_ewww_with_process_gid). The working directory or the
+# binary of the process are not used, they contain the physical path, which
+# differs from oratab and inventory if the ORACLE_HOME path contains a
+# symbolic link.
+# Only database homes are supported: the home must contain "bin/oracle".
+# Returns 1 if the instance is not running, the variable is not readable or
+# the home contains no oracle binary.
+#
+# Parameter 1: ORACLE_SID
+################################################################################
+get_oracle_home_from_process() {
+  local LV_ORACLE_SID LV_PID LV_ORACLE_HOME
+  ## The environment follows the command, separated by blanks. ORACLE_HOME
+  ## must not contain blanks on Unix anyway.
+  # shellcheck disable=SC2016 # awk program, $v_field is an awk expression
+  local LC_AWK_ORACLE_HOME='
+    {
+      for (v_field = 1; v_field <= NF; v_field++) {
+        if (sub(/^ORACLE_HOME=/, "", $v_field) && $v_field != "") {
+          print $v_field;
+          exit;
+        }
+      }
+    }'
+  LV_ORACLE_SID="${1}"
+  [[ -n "${LV_ORACLE_SID}" ]] || return 1
+  LV_PID="$(ps -eo pid,args | awk -v v_sid="${LV_ORACLE_SID}" '
+    $2 ~ /^(ora|xe|db)_smon_/ && substr($2, index($2, "_smon_") + 6) == v_sid {
+      print $1;
+      exit;
+    }')"
+  [[ -n "${LV_PID}" ]] || return 1
+  LV_ORACLE_HOME="$(ps ewww "${LV_PID}" 2>/dev/null | awk "${LC_AWK_ORACLE_HOME}")"
+  if [[ -z "${LV_ORACLE_HOME}" ]]
+  then
+    LV_ORACLE_HOME="$(ps_ewww_with_process_gid "${LV_PID}" | awk "${LC_AWK_ORACLE_HOME}")"
+  fi
+  [[ -n "${LV_ORACLE_HOME}" && -x "${LV_ORACLE_HOME}/bin/oracle" ]] || return 1
+  echo "${LV_ORACLE_HOME}"
 }
 ################################################################################
 # Find out if ASM-instance is running by looking for asm_smon process
@@ -1872,19 +2422,13 @@ is_asm_running() {
   [[ -n "${GV_ASM_SID}" ]] || return 1
   # No Index for the array, we only use the first hit
   # include a backslash in the RegExp to escape the "+" of the ASM SID
-  # shellcheck disable=2009 # no pgrep on AIX
-  ps -ef | grep -q -E -w "(asm)_smon_\\${GV_ASM_SID}"
+  ps -ef | grep -E -w "(asm)_smon_\\${GV_ASM_SID}" >/dev/null
 }
 ################################################################################
 # Execute an SQL statement against the current database.
 # Output will contain only resulting data, without header.
 ################################################################################
 exec_sql_data() {
-  if [[ -n "${TWO_TASK}" ]]
-  then
-    local LV_TWO_TASK="${TWO_TASK}"
-    unset TWO_TASK
-  fi
   if [[ -z "$1" ]]
   then
     echo "Method \"exec_sql_data\" needs one (non-empty) parameter. Abort" 1>&2
@@ -1894,25 +2438,26 @@ exec_sql_data() {
     echo "Database-instance \"${ORACLE_SID}\" is not running. Cannot execute query. Abort" 1>&2
     return 1
   else
-    "${ORACLE_HOME}/bin/sqlplus" -L -S "/ as sysdba" <<-EOT
-			SET LINES 2000 PAGES 0 FEEDBACK OFF VERIFY OFF
-			WHENEVER SQLERROR EXIT FAILURE;
-			${1};
-			EXIT;
-		EOT
+    (
+      unset TWO_TASK SQLPATH ORACLE_PATH
+      "${ORACLE_HOME}/bin/sqlplus" -L -S "/ as sysdba" <<-EOT
+				SET LINES 2000 PAGES 0 FEEDBACK OFF VERIFY OFF
+				WHENEVER SQLERROR EXIT FAILURE;
+				${1};
+				EXIT;
+			EOT
+    )
     local LV_RET_CODE=$?
   fi
-  if [[ -n "${LV_TWO_TASK}" ]]
-  then
-    export TWO_TASK="${LV_TWO_TASK}"
-  fi
-  return ${LV_RET_CODE}
+  return "${LV_RET_CODE}"
 }
 ################################################################################
 # Execute an SQL statement against all running instances
 # Output will contain only resulting data, without header.
 ################################################################################
 exec_on_all_sids() {
+  local LV_EXPAND_ALIASES LV_SID
+  LV_EXPAND_ALIASES="$(shopt -p expand_aliases)"
   shopt -s expand_aliases
   for LV_SID in $(get_running_sids)
   do
@@ -1920,7 +2465,7 @@ exec_on_all_sids() {
     eval "${LV_SID}" >/dev/null
     exec_sql_data "$1"
   done
-  shopt -u expand_aliases
+  eval "${LV_EXPAND_ALIASES}"
 }
 ################################################################################
 # Execute an SQL statement against the ASM-instance.
@@ -1936,16 +2481,15 @@ exec_asm_sql_data() {
       echo "Evironment for ASM-instance \"${GV_ASM_SID}\" could not be set. Abort" 1>&2
       local LV_RET_CODE=1
     fi
-    return $LV_RET_CODE
+    return ${LV_RET_CODE}
   )
 }
 get_lsnr_tracefile(){
   local LV_LSNR_NAME="$1"
   [[ -z "${LV_LSNR_NAME}" ]] && LV_LSNR_NAME=LISTENER
-  local LV_LSNR_ORA_HOMES_STRING LV_LSNR_ORA_HOME
+  local LV_LSNR_ORA_HOMES_STRING LV_LSNR_ORA_HOME LV_HOME
   declare -a LV_LSNR_ORA_HOMES
 
-  # shellcheck disable=2009 # no pgrep on AIX
   LV_LSNR_ORA_HOMES_STRING="$(ps -eo args | grep -E "tnslsnr[[:space:]]+${LV_LSNR_NAME}[[:space:]]" | awk '{print $1}' | sed 's|/bin/tnslsnr||' | sort -u)"
 
   for LV_HOME in ${LV_LSNR_ORA_HOMES_STRING}
@@ -1961,9 +2505,7 @@ get_lsnr_tracefile(){
   then
     LV_LSNR_ORA_HOME="${LV_LSNR_ORA_HOMES[0]}"
   else
-    local LV_PS3_SAVE="${PS3}"
-    PS3="Bitte zu verwendendes Listener ORACLE_HOME auswaehlen (CTRL-C um abzubrechen): "
-    export PS3
+    local PS3="Select ORACLE_HOME of the listener (CTRL-C to cancel): "
     select LV_HOME in "${LV_LSNR_ORA_HOMES[@]}"
     do
       if [[ -n "${LV_HOME}" ]]
@@ -1972,8 +2514,6 @@ get_lsnr_tracefile(){
         break;
       fi
     done
-    PS3="${LV_PS3_SAVE}"
-    export PS3
   fi
   if [[ -z "${LV_LSNR_ORA_HOME}" ]]
   then
@@ -1981,7 +2521,7 @@ get_lsnr_tracefile(){
     return 1
   fi
   local LV_LSNR_NAME_LOWER
-  LV_LSNR_NAME_LOWER="$(echo "${LV_LSNR_NAME}" | to_lower)"
+  LV_LSNR_NAME_LOWER="$(to_lower <<< "${LV_LSNR_NAME}")"
   local LV_LSNR_STATUS
   if LV_LSNR_STATUS="$(set_ora_home_env "${LV_LSNR_ORA_HOME}"; "${ORACLE_HOME}/bin/lsnrctl" status "${LV_LSNR_NAME}")"
   then
@@ -2013,6 +2553,7 @@ vilsnr(){
   fi
 }
 fill_pdb_details_list () {
+  local LV_PDB_ELEM
   if [[ "${GV_DB_VERSION:0:6}" == "12.1.0" ]]
   then
     local LV_QUERY="SELECT name ||'|'|| open_mode ||'|'|| restricted ||'|'|| TO_CHAR(open_time, 'YYYY-MM-DD HH24:MI:SS') ||'|'|| 'N/A' FROM v\$pdbs WHERE name <> 'PDB\$SEED' ORDER BY name"
@@ -2025,8 +2566,10 @@ fill_pdb_details_list () {
   then
     while read -r LV_PDB_ELEM
     do
+      ## A CDB without PDBs returns no rows, "<<<" still yields one empty line
+      [[ -z "${LV_PDB_ELEM}" ]] && continue
       GV_PDB_LIST_DETAILS[${#GV_PDB_LIST_DETAILS[@]}]="${LV_PDB_ELEM}"
-      GV_PDB_LIST[${#GV_PDB_LIST[@]}]=$(echo "${LV_PDB_ELEM}" | cut -d"|" -f1)
+      GV_PDB_LIST[${#GV_PDB_LIST[@]}]="${LV_PDB_ELEM%%|*}"
     done <<< "$(exec_sql_data "${LV_QUERY}")"
   fi
 }
@@ -2064,23 +2607,26 @@ get_sid_info() {
   unset GV_DB_FLASHBACK_ON    2>/dev/null
   unset GV_DB_COMPATIBLE      2>/dev/null
   unset GV_DB_VERSION         2>/dev/null
-  GV_ORACLE_SID_LC="$(echo "${ORACLE_SID}" | to_lower)"
+  unset GV_DB_VERSION_FULL    2>/dev/null
+  unset GV_IS_CDB             2>/dev/null
+  GV_ORACLE_SID_LC="$(to_lower <<< "${ORACLE_SID}")"
   export GV_ORACLE_SID_LC
 
   LV_ENV_VAR_QUERY="SET LINES 2000 PAGES 0 HEAD OFF FEEDBACK OFF
 WHENEVER SQLERROR CONTINUE;
 SELECT 'REAL'||'OUTPUT::export GV_INSTANCE_STATUS=\"'||status||'\"' FROM v\$instance;
 SELECT 'REAL'||'OUTPUT::export GV_INSTANCE_STARTUP=\"'||TO_CHAR(startup_time, 'YYYY-MM-DD HH24:MI:SS')||'\"' FROM v\$instance;
-SELECT 'REAL'||'OUTPUT::export GV_DB_VERSION=\"'||version||'\"' FROM v\$instance;"
+SELECT 'REAL'||'OUTPUT::export GV_DB_VERSION=\"'||version||'\"' FROM v\$instance;
+SELECT 'REAL'||'OUTPUT::export GV_DB_VERSION_FULL=\"'||version_full||'\"' FROM v\$instance;"
 
-  if [[ "$(echo "${ORACLE_SID}" | cut -b1)" != "+" ]]
+  if [[ "${ORACLE_SID:0:1}" != "+" ]]
   then
     LV_ADR_INST_TYPE=rdbms
   else
     LV_ADR_INST_TYPE=asm
   fi
 
-  if [[ "$(echo "${ORACLE_SID}" | cut -b1)" != "+" ]]
+  if [[ "${ORACLE_SID:0:1}" != "+" ]]
   then
     LV_ENV_VAR_QUERY="${LV_ENV_VAR_QUERY}
 SET SERVEROUTPUT ON
@@ -2094,7 +2640,8 @@ BEGIN
 
   IF v_maj_ver >= 12
   THEN
-    EXECUTE IMMEDIATE 'SELECT cdb FROM sys.v\$database' INTO v_cdb;  ELSE
+    EXECUTE IMMEDIATE 'SELECT cdb FROM sys.v\$database' INTO v_cdb;
+  ELSE
     v_cdb := 'NO';
   END IF;
 
@@ -2117,7 +2664,7 @@ SELECT CASE
          ELSE 'REAL'||'OUTPUT::export GV_INSTANCE_STATUS=\"'||vi.status||' ('||vd.open_mode||')\"'
        END
 FROM v\$instance vi, v\$database vd;"
-  if [[ "$(echo "${ORACLE_SID}" | cut -b1)" != "+" ]]
+  if [[ "${ORACLE_SID:0:1}" != "+" ]]
   then
     LV_ENV_VAR_QUERY="${LV_ENV_VAR_QUERY}
 SELECT 'REAL'||'OUTPUT::export GV_DB_NAME='||name FROM v\$database;
@@ -2135,20 +2682,17 @@ SELECT 'REAL'||'OUTPUT::export GV_DB_NAME=+ASM' FROM dual;"
   LV_ENV_VAR_QUERY="${LV_ENV_VAR_QUERY}
 SELECT 'x' FROM dual"
 
-  set -o pipefail
-  if ! LV_ENV_VAR_CMDS="$(exec_sql_data "${LV_ENV_VAR_QUERY}" 2>/dev/null | grep "^REALOUTPUT::" | sed 's/^REALOUTPUT:://g')"
+  if ! LV_ENV_VAR_CMDS="$(set -o pipefail; exec_sql_data "${LV_ENV_VAR_QUERY}" 2>/dev/null | grep "^REALOUTPUT::" | sed 's/^REALOUTPUT:://g')"
   then
     export GV_INSTANCE_STATUS=IDLE
-    unset GV_INSTANCE_STARTUP
   fi
-  set +o pipefail
 
   if [[ -n "${LV_ENV_VAR_CMDS}" ]]
   then
     eval "$(echo "${LV_ENV_VAR_CMDS}" | grep '^export')"
     check_compatible_param_value
     # shellcheck disable=2153
-    GV_DB_UNIQUE_NAME_LC="$(echo "${GV_DB_UNIQUE_NAME}" | to_lower)"
+    GV_DB_UNIQUE_NAME_LC="$(to_lower <<< "${GV_DB_UNIQUE_NAME}")"
     export GV_DB_UNIQUE_NAME_LC
     local LV_BDUMP_ALERT="${GV_INSTANCE_BDUMP_DEST}/alert_${ORACLE_SID}.log"
     local LV_BDUMP_DRC="${GV_INSTANCE_BDUMP_DEST}/drc${ORACLE_SID}.log"
@@ -2163,15 +2707,10 @@ SELECT 'x' FROM dual"
       export GV_INSTANCE_DRC_LOG="${LV_DIAG_DRC}"
       export GV_INSTANCE_DIAGNOSTIC_DEST="${GV_INSTANCE_DIAGNOSTIC_DEST}/diag/${LV_ADR_INST_TYPE}/${GV_DB_UNIQUE_NAME_LC}/${ORACLE_SID}"
     fi
-  elif [[ ${LV_SQL_RET_CODE} -eq 1 ]]
-  then
-    export GV_INSTANCE_STATUS=IDLE
-    unset GV_INSTANCE_STARTUP
-  else
-    eval "$(echo "${LV_ENV_VAR_CMDS}" | grep '^export')"
   fi
 }
 print_pdb_listing() {
+  local LV_PDB_DETAIL
   printf "   %-15s %-10s %-10s %-19s %-10s\n" "PDB NAME" "STATUS" "RESTRICTED" "OPEN TIME" "LOCAL UNDO"
   printf "   %-15s %-10s %-10s %-19s %-10s\n" "---------------" "----------" "----------" "-------------------" "----------"
   for LV_PDB_DETAIL in "${GV_PDB_LIST_DETAILS[@]}"
@@ -2183,7 +2722,43 @@ check_compatible_param_value() {
   GV_COMPAT_COLOR="${GV_B_RED}"
   GV_COMPAT_HINT="         (exec \"compatible_info\" for details)"
   GV_COMPAT_MSG="Compatible parameter could not be evaluated, defaulting to status \"error\"."
-  if in_list "${GV_DB_VERSION:0:6}" "18.0.0" "19.0.0" "21.0.0" "23.0.0"
+  if [[ "${GV_DB_VERSION:0:6}" == "23.0.0" ]]
+  then
+    local LV_MINOR_VERSION LV_COMPAT_TARGET LV_COMPAT_WARN
+    LV_MINOR_VERSION="$(echo "${GV_DB_VERSION_FULL}" | cut -d. -f2)"
+    case "${LV_MINOR_VERSION}" in
+      0|1|2|3)
+        LV_COMPAT_TARGET="23.4.0"
+        LV_COMPAT_WARN=" (Undefined minor version \"${LV_MINOR_VERSION}\" (should be >= 4))"
+        ;;
+      4)
+        LV_COMPAT_TARGET="23.4.0"
+        ;;
+      5)
+        LV_COMPAT_TARGET="23.5.0"
+        ;;
+      *)
+        LV_COMPAT_TARGET="23.6.0"
+        ;;
+    esac
+
+    if [[ "${LV_COMPAT_TARGET:0:6}" == "${GV_DB_COMPATIBLE}" ]]
+    then
+      GV_COMPAT_COLOR="${GV_B_GREEN}"
+      GV_COMPAT_HINT=""
+      GV_COMPAT_MSG="Compatible parameter is set as recommended.${LV_COMPAT_WARN}"
+    elif [[ "${LV_COMPAT_TARGET:0:3}" == "${GV_DB_COMPATIBLE:0:3}" ]]
+    then
+      GV_COMPAT_COLOR="${GV_B_YELLOW}"
+      GV_COMPAT_HINT="         (exec \"compatible_info\" for details)"
+      GV_COMPAT_MSG="Compatible has correct base version, but does not follow the recommendation from the documentation."
+    elif [[ "${LV_COMPAT_TARGET:0:3}" > "${GV_DB_COMPATIBLE:0:3}" ]]
+    then
+      GV_COMPAT_COLOR="${GV_B_RED}"
+      GV_COMPAT_HINT="         (exec \"compatible_info\" for details)"
+      GV_COMPAT_MSG="Compatible parameter is to a version older than the one of this ORACLE_HOME."
+    fi
+  elif in_list "${GV_DB_VERSION:0:6}" "18.0.0" "19.0.0" "21.0.0"
   then
     if [[ "${GV_DB_VERSION:0:6}" == "${GV_DB_COMPATIBLE}" ]]
     then
@@ -2254,19 +2829,829 @@ compatible_info() {
     echo "==================================================================================="
   fi
 }
+################################################################################
+# Checks for common misconfigurations, executed by "sta"
+#
+# Every check is a function listed in GC_STA_CHECKS. It reports findings with
+# "sta_check_add_finding" and reports nothing if everything is fine.
+# Checks that need data from the database define the additional function
+# "<check function>_sql" printing their SQL. The SQL of all checks is executed
+# once before the checks (gather_sta_check_data), the checks read the results
+# with "get_sta_check_data <KEY>".
+# The optional function "sta_check_<check ID in lower case>_info" prints
+# background and remedies for the findings, shown by "sta_checks_info".
+#
+# Configuration in ~/.ocenvrc:
+#   GV_STA_CHECKS_ENABLED="FALSE"          disables the checks for all databases
+#   GV_STA_CHECKS_DISABLED_DBS="DB1 DB2"   disables them for single databases
+#   GV_STA_CHECKS_ACCEPTED_<DB_KEY>="ID1"  accepts findings of a database
+# <DB_KEY> is the DB_UNIQUE_NAME in upper case, every character except A-Z,
+# 0-9 and "_" replaced by "_" (see get_sta_check_db_key).
+################################################################################
+GC_STA_CHECKS=(
+  sta_check_lic_mgmt_pack_access
+  sta_check_lic_inmemory
+  sta_check_lic_sql_tuning_sets
+  sta_check_lic_sql_tuning_advisor
+  sta_check_lic_active_data_guard
+)
+
+################################################################################
+# SQL for data needed by several checks. Executed by gather_sta_check_data
+# together with the SQL of the checks, if at least one check has SQL.
+################################################################################
+get_sta_check_base_sql() {
+  echo "SELECT 'STA'||'DATA::DB_BANNER::'||banner FROM v\$version WHERE banner LIKE '%Oracle%Database%';"
+}
+
+################################################################################
+# Convert a DB_UNIQUE_NAME to the key used in the names of the variables
+# GV_STA_CHECKS_ACCEPTED_<DB_KEY> and in GV_STA_CHECKS_DISABLED_DBS
+# Parameter 1: DB_UNIQUE_NAME
+################################################################################
+get_sta_check_db_key() {
+  local LV_KEY
+  LV_KEY="$(to_upper <<< "${1}")"
+  echo "${LV_KEY//[^A-Z0-9_]/_}"
+}
+
+################################################################################
+# Report a finding of a check
+# Parameter 1: ID of the check (used to accept the finding in ~/.ocenvrc)
+# Parameter 2: WARN or CRIT
+# Parameter 3: message
+################################################################################
+sta_check_add_finding() {
+  local LC_CHECK_ID="${1}"
+  local LC_LEVEL="${2}"
+  local LC_MESSAGE="${3}"
+  if [[ -z "${LC_CHECK_ID}" || -z "${LC_MESSAGE}" ]] || ! in_list "${LC_LEVEL}" "WARN" "CRIT"
+  then
+    echo "sta_check_add_finding: Parameters: <CHECK_ID> <WARN|CRIT> <message>" 1>&2
+    return 1
+  fi
+  GV_STA_FINDINGS+=("${LC_LEVEL}|${LC_CHECK_ID}|${LC_MESSAGE}")
+}
+
+################################################################################
+# Execute the SQL of all checks in GC_STA_CHECKS with one SQL*Plus call.
+# A check provides its SQL with the function "<check function>_sql". Every
+# statement must end with ";" and every result line must start with
+# 'STA'||'DATA::<KEY>::' (split literal, so SQL text echoed by SQL*Plus is
+# never taken as result). Keys must not contain "::".
+# Result: GV_STA_CHECK_DATA (lines "<KEY>::<value>", read with
+#         get_sta_check_data). Failures and SQL errors are reported as findings
+#         of STA_CHECKS.
+################################################################################
+gather_sta_check_data() {
+  local LV_CHECK LV_SQL="" LV_OUTPUT LV_RC LV_ERROR LV_FIRST_ERROR
+  GV_STA_CHECK_DATA=""
+  for LV_CHECK in "${GC_STA_CHECKS[@]}"
+  do
+    if declare -F "${LV_CHECK}_sql" >/dev/null
+    then
+      LV_SQL="${LV_SQL}$("${LV_CHECK}_sql")
+"
+    fi
+  done
+  if [[ -z "${LV_SQL}" ]]
+  then
+    return 0
+  fi
+  LV_SQL="$(get_sta_check_base_sql)
+${LV_SQL}"
+
+  ## Errors of single queries must not prevent the other queries.
+  ## Dummy query at the end: "exec_sql_data" appends the final ";"
+  LV_OUTPUT="$(exec_sql_data "SET SERVEROUTPUT ON
+WHENEVER SQLERROR CONTINUE;
+${LV_SQL}SELECT 'x' FROM dual" 2>&1)"
+  LV_RC=$?
+  GV_STA_CHECK_DATA="$(grep '^STADATA::' <<< "${LV_OUTPUT}" | sed 's/^STADATA:://')"
+
+  if [[ "${LV_RC}" -ne 0 ]]
+  then
+    LV_FIRST_ERROR="$(grep -m1 -v '^[[:space:]]*$' <<< "${LV_OUTPUT}")"
+    sta_check_add_finding "STA_CHECKS" "WARN" "SQL queries for checks failed (RC=${LV_RC}): ${LV_FIRST_ERROR}"
+    return 0
+  fi
+  while read -r LV_ERROR
+  do
+    if [[ -n "${LV_ERROR}" ]]
+    then
+      sta_check_add_finding "STA_CHECKS" "WARN" "SQL error in check queries: ${LV_ERROR}"
+    fi
+  done <<< "$(grep -E '^(ORA|SP2|PLS)-[0-9]+' <<< "${LV_OUTPUT}" | sort -u)"
+}
+## Background for the findings of the check framework itself (STA_CHECKS)
+sta_check_sta_checks_info() {
+  cat <<'EOT'
+The checks could not be executed completely: a check function is missing or
+failed, or the SQL queries of the checks (one SQL*Plus call "/ as sysdba")
+failed or returned errors. Findings of other checks may be missing or based
+on incomplete data.
+EOT
+}
+
+################################################################################
+# Print the values of a key from GV_STA_CHECK_DATA, one line per value
+# Parameter 1: key
+# Return: 0 if the key exists, 1 if not, 2 if the parameter is missing
+################################################################################
+get_sta_check_data() {
+  local LC_KEY="${1}"
+  if [[ -z "${LC_KEY}" ]]
+  then
+    echo "get_sta_check_data: Parameter 1 (key) is required." 1>&2
+    return 2
+  fi
+  awk -v "v_prefix=${LC_KEY}::" '
+    index($0, v_prefix) == 1 { print substr($0, length(v_prefix) + 1); v_found = 1 }
+    END { exit !v_found }' <<< "${GV_STA_CHECK_DATA}"
+}
+
+################################################################################
+# Edition of the database, determined from the banner in v$version
+# Output: EE (Enterprise Edition, also "EE Extreme/High Perf" in OCI),
+#         XE (Express Edition or Free) or SE (all other banners, e.g.
+#         Standard Edition (2) and 11g Standard Edition without edition name)
+# Return: 1 if the banner is not available in GV_STA_CHECK_DATA
+################################################################################
+get_sta_check_db_edition() {
+  local LV_BANNER
+  if ! LV_BANNER="$(get_sta_check_data DB_BANNER | head -1)" || [[ -z "${LV_BANNER}" ]]
+  then
+    return 1
+  fi
+  case "${LV_BANNER}" in
+    *"Enterprise Edition"*|*" EE "*)
+      echo "EE"
+      ;;
+    *"Express Edition"*|*" Free "*)
+      echo "XE"
+      ;;
+    *)
+      echo "SE"
+      ;;
+  esac
+}
+
+################################################################################
+# License check of the parameter control_management_pack_access
+#   Standard Edition (and XE/Free): must be NONE, otherwise CRIT
+#   Enterprise Edition: NONE is OK, other values WARN (packs need licenses)
+################################################################################
+sta_check_lic_mgmt_pack_access_sql() {
+  echo "SELECT 'STA'||'DATA::MGMT_PACK_ACCESS::'||value FROM v\$parameter WHERE name = 'control_management_pack_access';"
+}
+sta_check_lic_mgmt_pack_access() {
+  local LC_CHECK_ID="LIC_MGMT_PACK_ACCESS"
+  local LV_VALUE LV_EDITION LV_PACKS
+  if ! LV_VALUE="$(get_sta_check_data MGMT_PACK_ACCESS)" \
+     || ! LV_EDITION="$(get_sta_check_db_edition)"
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "WARN" "control_management_pack_access or edition could not be determined"
+    return 0
+  fi
+  LV_VALUE="$(to_upper <<< "${LV_VALUE}")"
+  if [[ "${LV_VALUE}" == "NONE" ]]
+  then
+    return 0
+  fi
+  if [[ "${LV_EDITION}" != "EE" ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "CRIT" "control_management_pack_access is \"${LV_VALUE}\", must be \"NONE\" on ${LV_EDITION} (packs cannot be licensed)"
+    return 0
+  fi
+  LV_PACKS="Diagnostics Pack"
+  if [[ "${LV_VALUE}" == *"TUNING"* ]]
+  then
+    LV_PACKS="Diagnostics Pack and Tuning Pack"
+  fi
+  sta_check_add_finding "${LC_CHECK_ID}" "WARN" "control_management_pack_access is \"${LV_VALUE}\", usage requires a license for ${LV_PACKS}"
+}
+sta_check_lic_mgmt_pack_access_info() {
+  cat <<'EOT'
+control_management_pack_access enables the Diagnostics Pack (DIAGNOSTIC, e.g.
+AWR, ASH, ADDM) and additionally the Tuning Pack (DIAGNOSTIC+TUNING, e.g. SQL
+Tuning Advisor). Both packs are options of the Enterprise Edition. They cannot
+be licensed on Standard Edition or XE/Free. On Enterprise Edition every
+database server using them needs a license of the packs.
+
+Disable the packs (all instances):
+  ALTER SYSTEM SET control_management_pack_access='NONE' SCOPE=BOTH SID='*';
+
+License information (Options and Packs, Feature Availability by Edition):
+  https://docs.oracle.com/en/database/oracle/oracle-database/19/dblic/Licensing-Information.html
+EOT
+}
+
+################################################################################
+# License check of Database In-Memory (parameters inmemory_force and
+# inmemory_size, Exadata detected by the storage cells in v$cell)
+#   OFF, BASE_LEVEL or parameter not available (< 12.1.0.2): OK
+#   CELLMEMORY_LEVEL on Exadata: CRIT (used in the storage cells)
+#   DEFAULT or CELLMEMORY_LEVEL with inmemory_size > 0: CRIT (used in the DB)
+# The aggregate functions always return one row, so a missing parameter can be
+# distinguished from a failed query.
+################################################################################
+sta_check_lic_inmemory_sql() {
+  cat <<EOT
+SELECT 'STA'||'DATA::INMEMORY_FORCE::'||NVL(MAX(value), 'NOT_AVAILABLE') FROM v\$parameter WHERE name = 'inmemory_force';
+SELECT 'STA'||'DATA::INMEMORY_SIZE::'||NVL(MAX(value), '0') FROM v\$parameter WHERE name = 'inmemory_size';
+SELECT 'STA'||'DATA::EXADATA_CELLS::'||COUNT(*) FROM v\$cell;
+EOT
+}
+sta_check_lic_inmemory() {
+  local LC_CHECK_ID="LIC_INMEMORY"
+  local LV_FORCE LV_SIZE LV_CELLS
+  if ! LV_FORCE="$(get_sta_check_data INMEMORY_FORCE)" \
+     || ! LV_SIZE="$(get_sta_check_data INMEMORY_SIZE)" \
+     || ! LV_CELLS="$(get_sta_check_data EXADATA_CELLS)" \
+     || [[ ! "${LV_SIZE}" =~ ^[0-9]+$ || ! "${LV_CELLS}" =~ ^[0-9]+$ ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "WARN" "inmemory_force, inmemory_size or Exadata cells could not be determined"
+    return 0
+  fi
+  LV_FORCE="$(to_upper <<< "${LV_FORCE}")"
+  case "${LV_FORCE}" in
+    OFF|BASE_LEVEL|NOT_AVAILABLE)
+      return 0
+      ;;
+    DEFAULT|CELLMEMORY_LEVEL)
+      ;;
+    *)
+      sta_check_add_finding "${LC_CHECK_ID}" "WARN" "inmemory_force has the unknown value \"${LV_FORCE}\""
+      return 0
+      ;;
+  esac
+  if [[ "${LV_FORCE}" == "CELLMEMORY_LEVEL" && "${LV_CELLS}" -gt 0 ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "CRIT" "inmemory_force is \"CELLMEMORY_LEVEL\" on Exadata, In-Memory is used in the storage cells (independent of inmemory_size)"
+  fi
+  ## String comparison, no arithmetic with large byte values needed
+  if [[ "${LV_SIZE}" =~ ^0+$ ]]
+  then
+    return 0
+  fi
+  sta_check_add_finding "${LC_CHECK_ID}" "CRIT" "inmemory_force is \"${LV_FORCE}\" and inmemory_size is ${LV_SIZE} bytes, In-Memory is used in the database"
+}
+sta_check_lic_inmemory_info() {
+  cat <<'EOT'
+Database In-Memory is an option of the Enterprise Edition. Without a license
+only the Base Level (19.8 and later) may be used: inmemory_force=BASE_LEVEL,
+column store (inmemory_size) up to 16 GB. With inmemory_force=DEFAULT or
+CELLMEMORY_LEVEL and inmemory_size > 0 the licensed option is used. On
+Exadata CELLMEMORY_LEVEL uses In-Memory in the storage cells, independent of
+inmemory_size.
+
+Use the Base Level or disable the column store (all instances, restart
+required):
+  ALTER SYSTEM SET inmemory_force='BASE_LEVEL' SCOPE=SPFILE SID='*';
+  ALTER SYSTEM SET inmemory_size=0 SCOPE=SPFILE SID='*';
+
+License information (Database In-Memory):
+  https://docs.oracle.com/en/database/oracle/oracle-database/19/dblic/Licensing-Information.html
+EOT
+}
+
+################################################################################
+# License check of SQL Tuning Sets
+#   Standard Edition: CRIT if SQL Tuning Sets exist or the "Auto STS Capture
+#   Task" (19c and later) is enabled. SQL Tuning Sets cannot be licensed on SE.
+#   Other editions: OK. Enterprise Edition includes SQL Tuning Sets according
+#   to the current license documentation (older versions required Tuning Pack
+#   or Real Application Testing), Free includes them as well.
+# The data dictionary views are queried with dynamic SQL in PL/SQL: CDB_ views
+# first (all open containers), DBA_ views if they do not exist (11.2). The
+# value is NOT_AVAILABLE if neither can be queried, e.g. on a MOUNTED standby
+# or before 19c for the task. A not available value is no finding.
+################################################################################
+sta_check_lic_sql_tuning_sets_sql() {
+  cat <<EOT
+DECLARE
+  PROCEDURE put_count(p_key VARCHAR2, p_cdb_sql VARCHAR2, p_dba_sql VARCHAR2) IS
+    v_count NUMBER;
+  BEGIN
+    BEGIN
+      EXECUTE IMMEDIATE p_cdb_sql INTO v_count;
+    EXCEPTION
+      WHEN OTHERS THEN
+        BEGIN
+          EXECUTE IMMEDIATE p_dba_sql INTO v_count;
+        EXCEPTION
+          WHEN OTHERS THEN
+            v_count := NULL;
+        END;
+    END;
+    DBMS_OUTPUT.PUT_LINE('STA'||'DATA::'||p_key||'::'||NVL(TO_CHAR(v_count), 'NOT_AVAILABLE'));
+  END;
+BEGIN
+  put_count('STS_COUNT', 'SELECT COUNT(*) FROM cdb_sqlset', 'SELECT COUNT(*) FROM dba_sqlset');
+  put_count('STS_AUTO_TASK_ENABLED',
+            'SELECT COUNT(*) FROM cdb_autotask_schedule_control WHERE task_name = ''Auto STS Capture Task'' AND enabled = ''TRUE''',
+            'SELECT COUNT(*) FROM dba_autotask_schedule_control WHERE task_name = ''Auto STS Capture Task'' AND enabled = ''TRUE''');
+END;
+/
+EOT
+}
+sta_check_lic_sql_tuning_sets() {
+  local LC_CHECK_ID="LIC_SQL_TUNING_SETS"
+  local LV_EDITION LV_COUNT LV_TASKS
+  if ! LV_EDITION="$(get_sta_check_db_edition)"
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "WARN" "Edition could not be determined"
+    return 0
+  fi
+  if [[ "${LV_EDITION}" != "SE" ]]
+  then
+    return 0
+  fi
+  if ! LV_COUNT="$(get_sta_check_data STS_COUNT)" \
+     || ! LV_TASKS="$(get_sta_check_data STS_AUTO_TASK_ENABLED)" \
+     || [[ ! "${LV_COUNT}" =~ ^([0-9]+|NOT_AVAILABLE)$ || ! "${LV_TASKS}" =~ ^([0-9]+|NOT_AVAILABLE)$ ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "WARN" "SQL Tuning Sets or Auto STS Capture Task could not be determined"
+    return 0
+  fi
+  if [[ "${LV_COUNT}" =~ ^[0-9]+$ && "${LV_COUNT}" -gt 0 ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "CRIT" "${LV_COUNT} SQL Tuning Set(s) exist (DBA_SQLSET), SQL Tuning Sets cannot be licensed on SE"
+  fi
+  if [[ "${LV_TASKS}" =~ ^[0-9]+$ && "${LV_TASKS}" -gt 0 ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "CRIT" "Auto STS Capture Task is enabled, disable it with DBMS_AUTO_TASK_ADMIN.DISABLE('Auto STS Capture Task', NULL, NULL)"
+  fi
+}
+sta_check_lic_sql_tuning_sets_info() {
+  cat <<'EOT'
+SQL Tuning Sets (DBMS_SQLTUNE, DBMS_SQLSET) are included in the Enterprise
+Edition and in Oracle Database Free, but not available on Standard Edition.
+Older license documentation (11.1) required the Tuning Pack or Real
+Application Testing for them on Enterprise Edition. The "Auto STS Capture
+Task" (19c and later) fills the SQL Tuning Set SYS_AUTO_STS automatically.
+
+Disable the task (in every container where it is enabled):
+  EXEC DBMS_AUTO_TASK_ADMIN.DISABLE('Auto STS Capture Task', NULL, NULL);
+List the SQL Tuning Sets (11.2: DBA_SQLSET without CON_ID):
+  SELECT con_id, owner, name, created FROM cdb_sqlset ORDER BY 1, 2, 3;
+Drop a SQL Tuning Set:
+  EXEC DBMS_SQLTUNE.DROP_SQLSET('<name>', '<owner>');
+
+License information (Feature Availability by Edition):
+  https://docs.oracle.com/en/database/oracle/oracle-database/19/dblic/Licensing-Information.html
+  https://mikedietrichde.com/2017/01/26/gather-sql-statements-from-awr-and-cursor-cache-without-need-for-diag-and-tuning-packs/
+EOT
+}
+
+################################################################################
+# License check of the Automatic SQL Tuning Advisor
+#   Standard Edition: CRIT if the automated maintenance task client
+#   "sql tuning advisor" is enabled for a maintenance window (in any open
+#   container). The SQL Tuning Advisor is part of the Tuning Pack, which
+#   cannot be licensed on SE.
+#   Other editions: OK. On Enterprise Edition the usage is covered by
+#   LIC_MGMT_PACK_ACCESS (control_management_pack_access).
+# The value is the number of containers with at least one window in which
+# the client is enabled (DBA_AUTOTASK_WINDOW_CLIENTS.SQL_TUNE_ADVISOR).
+# DBA_AUTOTASK_CLIENT is not used: it evaluates the scheduler log of the last
+# 30 days and can take minutes with a large or fragmented
+# SCHEDULER$_EVENT_LOG.
+# The data dictionary views are queried with dynamic SQL in PL/SQL: CDB_ view
+# first (all open containers), DBA_ view if it does not exist (11.2). The value
+# is NOT_AVAILABLE if neither can be queried, e.g. on a MOUNTED standby. A not
+# available value is no finding.
+################################################################################
+sta_check_lic_sql_tuning_advisor_sql() {
+  cat <<EOT
+DECLARE
+  v_count NUMBER;
+BEGIN
+  BEGIN
+    EXECUTE IMMEDIATE 'SELECT COUNT(DISTINCT con_id) FROM cdb_autotask_window_clients WHERE sql_tune_advisor = ''ENABLED''' INTO v_count;
+  EXCEPTION
+    WHEN OTHERS THEN
+      BEGIN
+        EXECUTE IMMEDIATE 'SELECT LEAST(COUNT(*), 1) FROM dba_autotask_window_clients WHERE sql_tune_advisor = ''ENABLED''' INTO v_count;
+      EXCEPTION
+        WHEN OTHERS THEN
+          v_count := NULL;
+      END;
+  END;
+  DBMS_OUTPUT.PUT_LINE('STA'||'DATA::SQL_TUNING_ADVISOR_ENABLED::'||NVL(TO_CHAR(v_count), 'NOT_AVAILABLE'));
+END;
+/
+EOT
+}
+sta_check_lic_sql_tuning_advisor() {
+  local LC_CHECK_ID="LIC_SQL_TUNING_ADVISOR"
+  local LV_EDITION LV_ENABLED
+  if ! LV_EDITION="$(get_sta_check_db_edition)"
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "WARN" "Edition could not be determined"
+    return 0
+  fi
+  if [[ "${LV_EDITION}" != "SE" ]]
+  then
+    return 0
+  fi
+  if ! LV_ENABLED="$(get_sta_check_data SQL_TUNING_ADVISOR_ENABLED)" \
+     || [[ ! "${LV_ENABLED}" =~ ^([0-9]+|NOT_AVAILABLE)$ ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "WARN" "Automatic SQL Tuning Advisor task could not be determined"
+    return 0
+  fi
+  if [[ "${LV_ENABLED}" =~ ^[0-9]+$ && "${LV_ENABLED}" -gt 0 ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "CRIT" "Automatic SQL Tuning Advisor is enabled (${LV_ENABLED} container(s)), Tuning Pack cannot be licensed on SE, disable it with DBMS_AUTO_TASK_ADMIN.DISABLE('sql tuning advisor', NULL, NULL)"
+  fi
+}
+sta_check_lic_sql_tuning_advisor_info() {
+  cat <<'EOT'
+The SQL Tuning Advisor (DBMS_SQLTUNE) is part of the Tuning Pack, an option
+of the Enterprise Edition. It cannot be licensed on Standard Edition. The
+automated maintenance task "sql tuning advisor" runs it every night in the
+maintenance window (task SYS_AUTO_SQL_TUNING_TASK). It is enabled by
+default, also on Standard Edition.
+
+Disable the task (in every container where it is enabled):
+  EXEC DBMS_AUTO_TASK_ADMIN.DISABLE('sql tuning advisor', NULL, NULL);
+Show the status per maintenance window (11.2: DBA_AUTOTASK_WINDOW_CLIENTS
+without CON_ID):
+  SELECT con_id, window_name, sql_tune_advisor
+  FROM cdb_autotask_window_clients ORDER BY 1, 2;
+
+License information (Feature Availability by Edition):
+  https://docs.oracle.com/en/database/oracle/oracle-database/19/dblic/Licensing-Information.html
+EOT
+}
+
+################################################################################
+# License check of Active Data Guard (Real-Time Query)
+#   dg_broker_start=TRUE and _query_on_physical not FALSE: WARN. The broker
+#   starts Redo Apply when a physical standby is opened READ ONLY, which is
+#   Real-Time Query (Active Data Guard option). _query_on_physical=FALSE
+#   prevents this (ORA-16669).
+#   dg_broker_start=FALSE: OK
+# _query_on_physical is read from the X$ tables (as SYSDBA), v$parameter shows
+# underscore parameters only if they are set. MAX() returns one row also if the
+# parameter does not exist, TRUE wins over FALSE if values differ.
+# Background: https://uhesse.com/2013/10/01/parameter-to-prevent-license-violation-with-active-data-guard/
+################################################################################
+sta_check_lic_active_data_guard_sql() {
+  cat <<EOT
+SELECT 'STA'||'DATA::DG_BROKER_START::'||NVL(MAX(UPPER(value)), 'NOT_AVAILABLE') FROM v\$parameter WHERE name = 'dg_broker_start';
+SELECT 'STA'||'DATA::QUERY_ON_PHYSICAL::'||NVL(MAX(UPPER(y.ksppstvl)), 'NOT_AVAILABLE') FROM x\$ksppi x, x\$ksppcv y WHERE x.indx = y.indx AND x.ksppinm = '_query_on_physical';
+EOT
+}
+sta_check_lic_active_data_guard() {
+  local LC_CHECK_ID="LIC_ACTIVE_DATA_GUARD"
+  local LV_BROKER LV_QUERY
+  if ! LV_BROKER="$(get_sta_check_data DG_BROKER_START)" \
+     || [[ ! "${LV_BROKER}" =~ ^(TRUE|FALSE)$ ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "WARN" "dg_broker_start could not be determined"
+    return 0
+  fi
+  if [[ "${LV_BROKER}" == "FALSE" ]]
+  then
+    return 0
+  fi
+  if ! LV_QUERY="$(get_sta_check_data QUERY_ON_PHYSICAL)" \
+     || [[ ! "${LV_QUERY}" =~ ^(TRUE|FALSE)$ ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "WARN" "_query_on_physical could not be determined (dg_broker_start is TRUE)"
+    return 0
+  fi
+  if [[ "${LV_QUERY}" != "FALSE" ]]
+  then
+    sta_check_add_finding "${LC_CHECK_ID}" "WARN" "dg_broker_start is TRUE and _query_on_physical is not FALSE, opening a physical standby READ ONLY starts Real-Time Query (Active Data Guard license required)"
+  fi
+}
+sta_check_lic_active_data_guard_info() {
+  cat <<'EOT'
+Real-Time Query (a physical standby open READ ONLY while Redo Apply is
+running) is part of the Active Data Guard option of the Enterprise Edition.
+With dg_broker_start=TRUE the broker starts Redo Apply automatically when a
+physical standby is opened READ ONLY. The undocumented parameter
+_query_on_physical=FALSE prevents this: the open fails with ORA-16669 and the
+standby stays mounted. To open it READ ONLY, stop Redo Apply first (DGMGRL:
+EDIT DATABASE <name> SET STATE='APPLY-OFF'). The parameter has to be set on
+all databases of the configuration, the roles change with a switchover.
+Underscore parameters should only be set after consulting Oracle Support.
+
+Set the parameter (all instances, restart required):
+  ALTER SYSTEM SET "_query_on_physical"=FALSE SCOPE=SPFILE SID='*';
+
+Accept the finding if Active Data Guard is licensed.
+
+Background:
+  https://uhesse.com/2013/10/01/parameter-to-prevent-license-violation-with-active-data-guard/
+EOT
+}
+
+################################################################################
+# Width of the terminal (COLUMNS, otherwise "tput cols"), at least 40. Callers
+# check "[[ -t 1 ]]" themselves, in a command substitution stdout is no
+# terminal.
+################################################################################
+get_terminal_width() {
+  local LV_WIDTH="${COLUMNS}"
+  if [[ ! "${LV_WIDTH}" =~ ^[0-9]+$ ]] && command -v tput >/dev/null 2>&1
+  then
+    LV_WIDTH="$(tput cols 2>/dev/null)"
+  fi
+  if [[ "${LV_WIDTH}" =~ ^[0-9]+$ && "${LV_WIDTH}" -ge 40 ]]
+  then
+    echo "${LV_WIDTH}"
+  else
+    echo "80"
+  fi
+}
+
+################################################################################
+# Print a finding of the checks: "   <label> <text>". With a width the text is
+# wrapped at blanks, following lines are indented below the text. Words longer
+# than the line are not split.
+# Parameter 1: width of the output, empty for no wrapping (e.g. in pipes)
+# Parameter 2: label with 4 visible characters (may contain color codes)
+# Parameter 3: text
+################################################################################
+print_sta_finding() {
+  local LC_WIDTH="${1}"
+  local LC_LABEL="${2}"
+  local LC_TEXT="${3}"
+  local LV_LINE LV_PREFIX="   ${LC_LABEL} "
+  if [[ -z "${LC_WIDTH}" ]]
+  then
+    echo "${LV_PREFIX}${LC_TEXT}"
+    return 0
+  fi
+  while IFS= read -r LV_LINE
+  do
+    echo "${LV_PREFIX}${LV_LINE}"
+    LV_PREFIX="        "
+  done <<< "$(awk -v v_width="$(( LC_WIDTH - 9 ))" '
+    {
+      v_line = "";
+      v_count = split($0, a_words, " ");
+      for (v_index = 1; v_index <= v_count; v_index++) {
+        if (v_line != "" && length(v_line) + 1 + length(a_words[v_index]) > v_width) {
+          print v_line;
+          v_line = a_words[v_index];
+        } else {
+          v_line = (v_line == "" ? a_words[v_index] : v_line " " a_words[v_index]);
+        }
+      }
+      print v_line;
+    }' <<< "${LC_TEXT}")"
+}
+
+## Separator line between the sections of the "sta" output
+print_sta_separator() {
+  echo "============================================================"
+}
+
+################################################################################
+# Execute all checks of GC_STA_CHECKS for the current instance and print the
+# result. Nothing is printed for ASM instances and instances that are not
+# running.
+# Result: GV_STA_FINDINGS (array, "<LEVEL>|<CHECK_ID>|<message>", LEVEL is
+#         WARN, CRIT or ACCEPTED_WARN/ACCEPTED_CRIT)
+################################################################################
+run_sta_checks() {
+  local LC_LABEL="CHECKS              : "
+  local LV_DB_KEY LV_ENTRY LV_CHECK LV_RC LV_ACCEPTED_VAR LV_FINDING LV_INDEX
+  local LC_INFO_TEXT='(exec "sta_checks_info" for details)'
+  local LC_INFO_HINT="         ${LC_INFO_TEXT}"
+  local LV_LEVEL LV_CHECK_ID LV_MESSAGE LV_SUMMARY LV_COLOR LV_WIDTH=""
+  local LV_COUNT_CRIT=0 LV_COUNT_WARN=0 LV_COUNT_ACCEPTED=0
+  local -a LV_DISABLED_DBS=() LV_ACCEPTED_IDS=() LV_LINES=() LV_LINE_LABELS=()
+  GV_STA_FINDINGS=()
+  GV_STA_CHECK_DATA=""
+
+  if [[ "${ORACLE_SID:0:1}" == "+" || -z "${GV_DB_UNIQUE_NAME}" \
+        || -z "${GV_INSTANCE_STATUS}" || "${GV_INSTANCE_STATUS}" == "IDLE" ]]
+  then
+    return 0
+  fi
+  if [[ "$(to_upper <<< "${GV_STA_CHECKS_ENABLED}")" == "FALSE" ]]
+  then
+    print_sta_separator
+    echo "${LC_LABEL}${GV_B_YELLOW}disabled${GV_CCLR} (GV_STA_CHECKS_ENABLED in ~/.ocenvrc)"
+    return 0
+  fi
+  LV_DB_KEY="$(get_sta_check_db_key "${GV_DB_UNIQUE_NAME}")"
+  read -r -a LV_DISABLED_DBS <<< "${GV_STA_CHECKS_DISABLED_DBS}"
+  for LV_ENTRY in "${LV_DISABLED_DBS[@]}"
+  do
+    if [[ "$(get_sta_check_db_key "${LV_ENTRY}")" == "${LV_DB_KEY}" ]]
+    then
+      print_sta_separator
+      echo "${LC_LABEL}${GV_B_YELLOW}disabled${GV_CCLR} (GV_STA_CHECKS_DISABLED_DBS in ~/.ocenvrc)"
+      return 0
+    fi
+  done
+
+  gather_sta_check_data
+  for LV_CHECK in "${GC_STA_CHECKS[@]}"
+  do
+    if ! declare -F "${LV_CHECK}" >/dev/null
+    then
+      sta_check_add_finding "STA_CHECKS" "WARN" "Check function \"${LV_CHECK}\" does not exist"
+      continue
+    fi
+    "${LV_CHECK}"
+    LV_RC=$?
+    if [[ "${LV_RC}" -ne 0 ]]
+    then
+      sta_check_add_finding "STA_CHECKS" "WARN" "Check function \"${LV_CHECK}\" failed (RC=${LV_RC})"
+    fi
+  done
+
+  LV_ACCEPTED_VAR="GV_STA_CHECKS_ACCEPTED_${LV_DB_KEY}"
+  LV_ENTRY="${!LV_ACCEPTED_VAR}"
+  read -r -a LV_ACCEPTED_IDS <<< "$(to_upper <<< "${LV_ENTRY}")"
+  for LV_INDEX in "${!GV_STA_FINDINGS[@]}"
+  do
+    LV_FINDING="${GV_STA_FINDINGS[LV_INDEX]}"
+    LV_LEVEL="${LV_FINDING%%|*}"
+    LV_FINDING="${LV_FINDING#*|}"
+    LV_CHECK_ID="${LV_FINDING%%|*}"
+    LV_MESSAGE="${LV_FINDING#*|}"
+    if in_list "$(to_upper <<< "${LV_CHECK_ID}")" "${LV_ACCEPTED_IDS[@]}"
+    then
+      GV_STA_FINDINGS[LV_INDEX]="ACCEPTED_${GV_STA_FINDINGS[LV_INDEX]}"
+      (( LV_COUNT_ACCEPTED = LV_COUNT_ACCEPTED + 1 ))
+      LV_LINE_LABELS+=("${GV_B_GREEN}OK  ${GV_CCLR}")
+      LV_LINES+=("${LV_CHECK_ID}: ${LV_MESSAGE} (manually accepted, ${LV_LEVEL})")
+    elif [[ "${LV_LEVEL}" == "CRIT" ]]
+    then
+      (( LV_COUNT_CRIT = LV_COUNT_CRIT + 1 ))
+      LV_LINE_LABELS+=("${GV_B_RED}CRIT${GV_CCLR}")
+      LV_LINES+=("${LV_CHECK_ID}: ${LV_MESSAGE}")
+    else
+      (( LV_COUNT_WARN = LV_COUNT_WARN + 1 ))
+      LV_LINE_LABELS+=("${GV_B_YELLOW}WARN${GV_CCLR}")
+      LV_LINES+=("${LV_CHECK_ID}: ${LV_MESSAGE}")
+    fi
+  done
+
+  if [[ "${LV_COUNT_CRIT}" -gt 0 ]]
+  then
+    LV_COLOR="${GV_B_RED}"
+  elif [[ "${LV_COUNT_WARN}" -gt 0 ]]
+  then
+    LV_COLOR="${GV_B_YELLOW}"
+  else
+    LV_COLOR="${GV_B_GREEN}"
+  fi
+  if [[ "$(( LV_COUNT_CRIT + LV_COUNT_WARN ))" -eq 0 ]]
+  then
+    LV_SUMMARY="OK"
+  else
+    LV_SUMMARY="${LV_COUNT_CRIT} CRIT, ${LV_COUNT_WARN} WARN"
+  fi
+  if [[ "${LV_COUNT_ACCEPTED}" -gt 0 ]]
+  then
+    LV_SUMMARY="${LV_SUMMARY} (${LV_COUNT_ACCEPTED} manually accepted)"
+  fi
+  print_sta_separator
+  if [[ "${#LV_LINES[@]}" -eq 0 ]]
+  then
+    echo "${LC_LABEL}${LV_COLOR}${LV_SUMMARY}${GV_CCLR}"
+    return 0
+  fi
+  ## The hint gets its own line if it does not fit into the terminal width
+  [[ -t 1 ]] && LV_WIDTH="$(get_terminal_width)"
+  if [[ -n "${LV_WIDTH}" ]] \
+     && (( ${#LC_LABEL} + ${#LV_SUMMARY} + ${#LC_INFO_HINT} > LV_WIDTH ))
+  then
+    echo "${LC_LABEL}${LV_COLOR}${LV_SUMMARY}${GV_CCLR}"
+    printf "%${#LC_LABEL}s%s\n" "" "${LC_INFO_TEXT}"
+  else
+    echo "${LC_LABEL}${LV_COLOR}${LV_SUMMARY}${GV_CCLR}${LC_INFO_HINT}"
+  fi
+  for LV_INDEX in "${!LV_LINES[@]}"
+  do
+    print_sta_finding "${LV_WIDTH}" "${LV_LINE_LABELS[LV_INDEX]}" "${LV_LINES[LV_INDEX]}"
+  done
+}
+
+################################################################################
+# Show details for the findings of the checks of the last "sta": findings per
+# check, background and remedies (function "sta_check_<id>_info") and the
+# lines for ~/.ocenvrc to accept the open findings or disable the checks.
+################################################################################
+sta_checks_info() {
+  local LV_FINDING LV_LEVEL LV_CHECK_ID LV_MESSAGE LV_ID LV_INFO_FUNCTION
+  local LV_DB_KEY LV_ACCEPTED_VAR LV_ENTRY LV_WIDTH=""
+  local -a LV_CHECK_IDS=() LV_ACCEPT_IDS=() LV_ACCEPT_IDS_UC=()
+  local LV_OPEN_FINDINGS=0
+  [[ -t 1 ]] && LV_WIDTH="$(get_terminal_width)"
+  if [[ "${#GV_STA_FINDINGS[@]}" -eq 0 || -z "${GV_DB_UNIQUE_NAME}" ]]
+  then
+    echo "${GV_B_YELLOW}No findings of the checks for the current environment (execute \"sta\" first).${GV_CCLR}"
+    return 0
+  fi
+
+  for LV_FINDING in "${GV_STA_FINDINGS[@]}"
+  do
+    LV_FINDING="${LV_FINDING#ACCEPTED_}"
+    LV_FINDING="${LV_FINDING#*|}"
+    LV_CHECK_ID="${LV_FINDING%%|*}"
+    if ! in_list "${LV_CHECK_ID}" "${LV_CHECK_IDS[@]}"
+    then
+      LV_CHECK_IDS+=("${LV_CHECK_ID}")
+    fi
+  done
+
+  echo "==================================================================================="
+  echo "Findings of the checks for DB_UNIQUE_NAME ${GV_DB_UNIQUE_NAME} (instance ${ORACLE_SID})"
+  for LV_ID in "${LV_CHECK_IDS[@]}"
+  do
+    echo ""
+    echo "${GV_BOLD}${LV_ID}${GV_CCLR}"
+    for LV_FINDING in "${GV_STA_FINDINGS[@]}"
+    do
+      LV_LEVEL="${LV_FINDING%%|*}"
+      LV_FINDING="${LV_FINDING#*|}"
+      LV_CHECK_ID="${LV_FINDING%%|*}"
+      LV_MESSAGE="${LV_FINDING#*|}"
+      [[ "${LV_CHECK_ID}" == "${LV_ID}" ]] || continue
+      case "${LV_LEVEL}" in
+        ACCEPTED_*)
+          print_sta_finding "${LV_WIDTH}" "${GV_B_GREEN}OK  ${GV_CCLR}" \
+            "${LV_MESSAGE} (manually accepted, ${LV_LEVEL#ACCEPTED_})"
+          ;;
+        CRIT)
+          (( LV_OPEN_FINDINGS = LV_OPEN_FINDINGS + 1 ))
+          print_sta_finding "${LV_WIDTH}" "${GV_B_RED}CRIT${GV_CCLR}" "${LV_MESSAGE}"
+          ;;
+        *)
+          (( LV_OPEN_FINDINGS = LV_OPEN_FINDINGS + 1 ))
+          print_sta_finding "${LV_WIDTH}" "${GV_B_YELLOW}WARN${GV_CCLR}" "${LV_MESSAGE}"
+          ;;
+      esac
+    done
+    LV_INFO_FUNCTION="sta_check_$(to_lower <<< "${LV_ID}")_info"
+    if declare -F "${LV_INFO_FUNCTION}" >/dev/null
+    then
+      echo ""
+      "${LV_INFO_FUNCTION}" | sed 's/^/  /'
+    fi
+  done
+
+  LV_DB_KEY="$(get_sta_check_db_key "${GV_DB_UNIQUE_NAME}")"
+  if [[ "${LV_OPEN_FINDINGS}" -gt 0 ]]
+  then
+    ## Keep the IDs already accepted, add the IDs of the open findings
+    LV_ACCEPTED_VAR="GV_STA_CHECKS_ACCEPTED_${LV_DB_KEY}"
+    read -r -a LV_ACCEPT_IDS <<< "${!LV_ACCEPTED_VAR}"
+    for LV_ENTRY in "${LV_ACCEPT_IDS[@]}"
+    do
+      LV_ACCEPT_IDS_UC+=("$(to_upper <<< "${LV_ENTRY}")")
+    done
+    for LV_FINDING in "${GV_STA_FINDINGS[@]}"
+    do
+      [[ "${LV_FINDING}" == ACCEPTED_* ]] && continue
+      LV_FINDING="${LV_FINDING#*|}"
+      LV_CHECK_ID="${LV_FINDING%%|*}"
+      if ! in_list "$(to_upper <<< "${LV_CHECK_ID}")" "${LV_ACCEPT_IDS_UC[@]}"
+      then
+        LV_ACCEPT_IDS+=("${LV_CHECK_ID}")
+        LV_ACCEPT_IDS_UC+=("$(to_upper <<< "${LV_CHECK_ID}")")
+      fi
+    done
+    echo ""
+    echo "Accept the open findings of this database (line in ~/.ocenvrc):"
+    echo "  export ${LV_ACCEPTED_VAR}=\"${LV_ACCEPT_IDS[*]}\""
+  fi
+  echo ""
+  echo "Disable the checks for this database (DB_UNIQUE_NAMEs in ~/.ocenvrc):"
+  echo "  export GV_STA_CHECKS_DISABLED_DBS=\"${GV_STA_CHECKS_DISABLED_DBS:+${GV_STA_CHECKS_DISABLED_DBS} }${GV_DB_UNIQUE_NAME}\""
+  echo "==================================================================================="
+}
+
 unalias sta 2>/dev/null
 sta() {
   get_sid_info
-  echo "================================="
+  print_sta_separator
   echo "INSTANCE NAME       : ${ORACLE_SID}"
   echo "INSTANCE STATUS     : ${GV_INSTANCE_STATUS}"
   # shellcheck disable=2153
   echo "INSTANCE START TIME : ${GV_INSTANCE_STARTUP}"
+  if [[ -x "${ORACLE_HOME}/bin/oraversion" ]]
+  then
+    echo "ORACLE_HOME VERSION : $(oraversion -compositeVersion)"
+  else
+    echo "ORACLE_HOME VERSION : ${GV_DB_VERSION}"
+  fi
   echo "COMPATIBLE PARAMETER: ${GV_COMPAT_COLOR}${GV_DB_COMPATIBLE}${GV_CCLR}${GV_COMPAT_HINT}"
   unset GV_PDB_LIST
-  if [[ "$(echo "${ORACLE_SID}" | cut -b1)" != "+" ]]
+  if [[ "${ORACLE_SID:0:1}" != "+" ]]
   then
-    if [[ -n "${GV_DB_NAME}" || -n "${GV_DB_NAME}" ]]
+    if [[ -n "${GV_DB_NAME}" || -n "${GV_DB_UNIQUE_NAME}" ]]
     then
       echo "DB NAME             : ${GV_DB_NAME}"
       echo "DB UNIQUE NAME      : ${GV_DB_UNIQUE_NAME}"
@@ -2278,30 +3663,47 @@ sta() {
       echo "DB ROLE             : ${GV_DB_ROLE}"
       echo "DB FORCE LOGGING    : ${GV_DB_FORCE_LOGGING}"
       echo "DB FLASHBACK ON     : ${GV_DB_FLASHBACK_ON}"
-      echo "DB is CDB           : ${GV_IS_CDB}"
       if [[ "${GV_IS_CDB}" == "YES" ]]
       then
-        echo "PDBs"
-
         fill_pdb_details_list
-
-        print_pdb_listing
+        if [[ "${#GV_PDB_LIST_DETAILS[@]}" -eq 0 ]]
+        then
+          echo "DB is CDB           : ${GV_IS_CDB} (no PDBs created)"
+        else
+          print_sta_separator
+          echo "PDBs"
+          print_pdb_listing
+        fi
+      else
+        echo "DB is CDB           : ${GV_IS_CDB}"
       fi
     fi
   fi
-  echo "================================="
+  run_sta_checks
+  print_sta_separator
 }
 generate_alias_for_home() {
   local LV_ORA_HOME_NAME=$1
   local LV_ORA_HOME_PATH=$2
+  if [[ -z "${LV_ORA_HOME_NAME}" || -z "${LV_ORA_HOME_PATH}" ]]
+  then
+    echo "generate_alias_for_home: Both parameters are required." 1>&2
+    return 1
+  fi
   # shellcheck disable=2139,2086
   alias ${LV_ORA_HOME_NAME}="clroraenv; set_ora_home_env '${LV_ORA_HOME_PATH}'; export ORACLE_SID='${LV_ORA_HOME_NAME}'"
+  GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_ORA_HOME_NAME}"
 }
 generate_alias_for_dbuniquename() {
-  local LV_DB_UNIQUE_NAME LV_DB_UNIQUE_NAME_LC
+  local LV_DB_UNIQUE_NAME LV_DB_UNIQUE_NAME_LC LV_SID
   LV_DB_UNIQUE_NAME="$1"
-  LV_DB_UNIQUE_NAME_LC="$(echo "$LV_DB_UNIQUE_NAME" | to_lower)"
+  LV_DB_UNIQUE_NAME_LC="$(to_lower <<< "${LV_DB_UNIQUE_NAME}")"
   LV_SID="$2"
+  if [[ -z "${LV_DB_UNIQUE_NAME}" || -z "${LV_SID}" ]]
+  then
+    echo "generate_alias_for_dbuniquename: Both parameters are required." 1>&2
+    return 1
+  fi
   ## If GV_GRID_HOME is set, then Grid Infrastructure is assumed to be running
   ## In this case, myoraenv will read basic information from there, even if
   ## get_sid_info cannot read it from the instance (e.g. because it's not running)
@@ -2309,37 +3711,58 @@ generate_alias_for_dbuniquename() {
   then
     # shellcheck disable=2139,2086
     alias ${LV_DB_UNIQUE_NAME}="clroraenv; myoraenv '${LV_SID}'; sta"
-    # shellcheck disable=2139,2086
-    alias ${LV_DB_UNIQUE_NAME_LC}="clroraenv; myoraenv '${LV_SID}'; sta"
+    GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_DB_UNIQUE_NAME}"
+    ## A lower case DB_UNIQUE_NAME needs no second alias
+    if [[ "${LV_DB_UNIQUE_NAME_LC}" != "${LV_DB_UNIQUE_NAME}" ]]
+    then
+      # shellcheck disable=2139,2086
+      alias ${LV_DB_UNIQUE_NAME_LC}="clroraenv; myoraenv '${LV_SID}'; sta"
+      GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_DB_UNIQUE_NAME_LC}"
+    fi
   fi
 }
 generate_alias_for_sid() {
-  local LV_SID LV_ORA_HOME LV_TNS_ADMIN LV_SID_LC
+  local LV_SID LV_ORA_HOME LV_TNS_ADMIN LV_SID_LC LV_ALIAS_CMD
   LV_SID="$1"
   LV_ORA_HOME="$2"
   LV_TNS_ADMIN="$3"
-  LV_SID_LC="$(echo "$LV_SID" | to_lower)"
+  LV_SID_LC="$(to_lower <<< "${LV_SID}")"
+  if [[ -z "${LV_SID}" || -z "${LV_ORA_HOME}" ]]
+  then
+    echo "generate_alias_for_sid: First two parameters are required." 1>&2
+    return 1
+  fi
   ## If GV_GRID_HOME is set, then Grid Infrastructure is assumed to be running
   ## In this case, myoraenv will read basic information from there, even if
   ## get_sid_info cannot read it from the instance (e.g. because it's not running)
   if [[ -n "${GV_GRID_HOME}" ]]
   then
-    # shellcheck disable=2139,2086
-    alias ${LV_SID}="clroraenv; myoraenv '${LV_SID}'; sta"
-    # shellcheck disable=2139,2086
-    alias ${LV_SID_LC}="clroraenv; myoraenv '${LV_SID}'; sta"
+    LV_ALIAS_CMD="clroraenv; myoraenv '${LV_SID}'; sta"
   else
+    LV_ALIAS_CMD="clroraenv; myoraenv_simple '${LV_SID}' '${LV_ORA_HOME}' '${LV_TNS_ADMIN}'; sta"
+  fi
+  # shellcheck disable=2139,2086
+  alias ${LV_SID}="${LV_ALIAS_CMD}"
+  GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_SID}"
+  ## A lower case SID needs no second alias
+  if [[ "${LV_SID_LC}" != "${LV_SID}" ]]
+  then
     # shellcheck disable=2139,2086
-    alias ${LV_SID}="clroraenv; myoraenv_simple '${LV_SID}' '${LV_ORA_HOME}' '${LV_TNS_ADMIN}'; sta"
-    # shellcheck disable=2139,2086
-    alias ${LV_SID_LC}="clroraenv; myoraenv_simple '${LV_SID}' '${LV_ORA_HOME}' '${LV_TNS_ADMIN}'; sta"
+    alias ${LV_SID_LC}="${LV_ALIAS_CMD}"
+    GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_SID_LC}"
   fi
 }
 generate_alias_for_listener() {
   local LV_ORA_LSNR_NAME=$1
   local LV_ORA_LSNR_HOME=$2
+  if [[ -z "${LV_ORA_LSNR_NAME}" || -z "${LV_ORA_LSNR_HOME}" ]]
+  then
+    echo "generate_alias_for_listener: Both parameters are required." 1>&2
+    return 1
+  fi
   # shellcheck disable=2139,2086
-  alias ${LV_ORA_LSNR_NAME}="clroraenv; set_ora_home_env \"${LV_ORA_LSNR_HOME}\"; export ORACLE_SID=\"${LV_ORA_LSNR_NAME}\"; GV_INSTANCE_DIAGNOSTIC_DEST=\"$(dirname "$(get_lsnr_tracefile "${LV_ORA_LSNR_NAME}")")/..\""
+  alias ${LV_ORA_LSNR_NAME}="clroraenv; set_ora_home_env \"${LV_ORA_LSNR_HOME}\"; export ORACLE_SID=\"${LV_ORA_LSNR_NAME}\"; GV_INSTANCE_DIAGNOSTIC_DEST=\"\$(dirname \"\$(get_lsnr_tracefile \"${LV_ORA_LSNR_NAME}\")\")/..\""
+  GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_ORA_LSNR_NAME}"
 }
 get_oracle_home_owner() {
   local LV_ORACLE_HOME
@@ -2355,17 +3778,19 @@ get_oracle_home_owner() {
   fi
 }
 list_homes() {
+  local LV_ORA_INSTLOC_ELEM LV_DUMMY_HOME LV_ORA_INVENTORY_ELEM
   declare -a LV_ORA_INSTLOC_LIST
+  unset GV_ORA_HOME_LIST
   while read -r LV_ORA_INSTLOC_ELEM
   do
-    if [[ -n "${LV_ORA_INSTLOC_ELEM}" ]]
+    if [[ -n "${LV_ORA_INSTLOC_ELEM}" && -f "${LV_ORA_INSTLOC_ELEM}" ]]
     then
       LV_ORA_INSTLOC_LIST[${#LV_ORA_INSTLOC_LIST[@]}]="${LV_ORA_INSTLOC_ELEM}"
     fi
   done <<< "$( ( awk -F: '/^[^#]*:[^#]+:/{printf("%s/oraInst.loc\n", $2)}' /etc/oratab 2>/dev/null; awk -F: '/[^[:space:]]/{printf("%s/oraInst.loc\n", $1)}' /etc/oragchomelist 2>/dev/null; awk -F= '/crs_home/{printf("%s/oraInst.loc\n", $2)}' /etc/oracle/olr.loc 2>/dev/null; ${GV_LS_CMD} -1 /etc/oraInst.loc 2>/dev/null) | sort -u )"
   if [[ "${#LV_ORA_INSTLOC_LIST[@]}" -gt 0 ]]
   then
-    local LV_ORA_INVENTORY_LIST
+    local LV_ORA_INVENTORY_LIST LV_INSTLOC_ELEM
     for LV_INSTLOC_ELEM in "${LV_ORA_INSTLOC_LIST[@]}"
     do
       LV_ORA_INVENTORY_ELEM="$(awk -F= '/inventory_loc/{printf("%s/ContentsXML/inventory.xml\n", $2)}' "${LV_INSTLOC_ELEM}" 2>/dev/null | sort -u)"
@@ -2374,7 +3799,6 @@ list_homes() {
         LV_ORA_INVENTORY_LIST[${#LV_ORA_INVENTORY_LIST[@]}]="${LV_ORA_INVENTORY_ELEM}"
       fi
     done
-    # shellcheck disable=SC2086 # the variable "LV_ORA_INVENTORY" must not be quoted, it contains multiple filenames
     while read -r LV_DUMMY_HOME
     do
       local LV_ORA_HOME_NAME="${LV_DUMMY_HOME%=*}"
@@ -2382,8 +3806,12 @@ list_homes() {
       if [[ -d "${LV_ORA_HOME_PATH}" ]]
       then
         generate_alias_for_home "${LV_ORA_HOME_NAME}" "${LV_ORA_HOME_PATH}"
-        GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_ORA_HOME_NAME}"
         printf "%-4s   %-10s   %-40s   %s\n"  "home" "$(get_oracle_home_owner "${LV_ORA_HOME_PATH}")" "${LV_ORA_HOME_NAME}" "${LV_ORA_HOME_PATH}"
+        ## A path registered in several inventories is listed only once
+        if ! in_list "${LV_ORA_HOME_PATH}" "${GV_ORA_HOME_LIST[@]}"
+        then
+          GV_ORA_HOME_LIST[${#GV_ORA_HOME_LIST[@]}]="${LV_ORA_HOME_PATH}"
+        fi
         ## if this is the GRID_HOME, then activate this environment now
         if [[ -n "${GV_GRID_HOME}" && "${LV_ORA_HOME_PATH}" == "${GV_GRID_HOME}" ]]
         then
@@ -2411,27 +3839,62 @@ list_homes() {
 }
 mystat() {
   local LV_TARGET="${1}"
-  if [[ "$(uname -s)" == "AIX" ]] && ! (command which stat 2>/dev/null| grep -q "/opt/freeware/")
+  if [[ "${GV_OS_TYPE}" == "AIX" ]] && ! (command which stat 2>/dev/null| grep "/opt/freeware/" >/dev/null)
   then
     istat "${LV_TARGET}" | awk '/Owner/{split($2, v_a, "[()]"); print v_a[2]; }'
   else
     stat -c "%U" "${LV_TARGET}"
   fi
 }
+gather_dbaascli_backup_config() {
+  local LV_TARGET_DB_NAME="${1}" LV_TARGET_SID="${2}"
+  local LV_DB_BACKUP_CONFIG_FILE="${GV_DB_BACKUP_CONFIG_DIR}/${LV_TARGET_SID}.conf"
+
+  read_backup_config() {
+    local LV_TARGET_DB_NAME="${1}" LV_DB_BACKUP_CONFIG_FILE="${2}"
+    local LV_OUTPUT
+    ## DBAASCLI will not write this file if it already exists.
+    if [[ -f "${LV_DB_BACKUP_CONFIG_FILE}" ]]
+    then
+      rm -f "${LV_DB_BACKUP_CONFIG_FILE}"
+    fi
+    ## Try to read the backup config from DBAASCLI. If this doesn't work, then
+    ## write the error output into the file (doesn't hurt and allows debugging)
+    if ! LV_OUTPUT="$(/bin/dbaascli database backup --dbname "${LV_TARGET_DB_NAME}" --getConfig --configFile "${LV_DB_BACKUP_CONFIG_FILE}" 2>&1)"
+    then
+      echo "# Backup configuration could not be read" > "${LV_DB_BACKUP_CONFIG_FILE}"
+      echo "${LV_OUTPUT}" | awk '{printf("   %s\n", $0)}' >> "${LV_DB_BACKUP_CONFIG_FILE}"
+    fi
+  }
+
+  ## Prevent doing funny stuff (rm) if this variable is missing.
+  if [[ -z "${GV_DB_BACKUP_CONFIG_DIR}" ]]
+  then
+    echo "Config variable \"GV_DB_BACKUP_CONFIG_DIR\" is not set. Can't get DBAASCLI backup config."
+    return 1
+  fi
+  ## This can only work if the /bin/dbaascli binary exists. Basically: in OCI Exadata Systems
+  if [[ -x "/bin/dbaascli" ]]
+  then
+    mkdir -p "${GV_DB_BACKUP_CONFIG_DIR}"
+    ## This block can take a few seconds. The result is not needed immediately.
+    ## To prevent blocking the current session it is run in a subshelol, pushed
+    ## to the background and disowned. This prevents any "unexpected" output
+    ## in the shell session.
+    (
+      read_backup_config "${LV_TARGET_DB_NAME}" "${LV_DB_BACKUP_CONFIG_FILE}" &>/dev/null & disown
+    )
+  fi
+}
 list_sids() {
-  local LV_IS_RAC LV_ASM_LINE_LIST LV_ASM_LINE_COUNT
+  local LV_IS_RAC LV_PROC_LIST
   unset GV_DB_SID_LIST
   LV_IS_RAC=$(is_rac && echo TRUE || echo FALSE);
-  LV_ASM_LINE_LIST=$(grep '^+ASM[0-9]*:[^:]\+:.*$' /etc/oratab 2>/dev/null)
-  LV_ASM_LINE_COUNT="$(echo "${LV_ASM_LINE_LIST}" | wc -l)"
-  if [[ "${LV_ASM_LINE_COUNT}" -gt 1 ]]
-  then
-    echo "${GV_B_RED}More than one ASM-instance in /etc/oratab! Using only the first.${GV_CCLR}"
-  fi
+
   ## ASM Instance from Grid Infrastructure
   if [[ -n "${GV_GRID_HOME}" ]]
   then
-    local LV_PROC LV_ASM_SID
+    local LV_PROC
     if [[ -n "${GV_ASM_SID}" ]]
     then
       ## IMPORTANT: The "\\" in the awk line-filter escapes the "+" at the beginning of the ASM SID
@@ -2445,9 +3908,9 @@ list_sids() {
         unalias "${GV_ASM_SID}"
       fi
       local LV_PROC_USER LV_PROC_ARGS LV_TYPE LV_COMMENT
-      LV_PROC_USER="$(echo "${LV_PROC}" | cut -d, -f1)"
-      LV_PROC_ARGS="$(echo "${LV_PROC}" | cut -d, -f2)"
-      LV_TYPE="${LV_PROC_ARGS:0:3}"
+      LV_PROC_USER="${LV_PROC%%,*}"
+      LV_PROC_ARGS="${LV_PROC#*,}"
+      LV_TYPE="${LV_PROC_ARGS%%_*}"
       if [[ -z "${LV_PROC_USER}" ]]
       then
         LV_COMMENT="(crs,${GV_T_RED}down${GV_CCLR})"
@@ -2458,7 +3921,6 @@ list_sids() {
       ## color-constant definitions at top of script)
       printf "%-4s   %-10s   %-16s %-25s             %s\n"  "${LV_TYPE}" "${LV_PROC_USER}" "${GV_ASM_SID}" "${LV_COMMENT}" "${GV_GRID_HOME}"
       generate_alias_for_sid "${GV_ASM_SID}" "${GV_GRID_HOME}"
-      GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${GV_ASM_SID}"
     fi
   fi
   ## LV_PROC_LIST is generated before querying CRS, because it is used in both
@@ -2468,12 +3930,13 @@ list_sids() {
   ## DB Instances from Grid Infrastructure
   if [[ -n "${GV_GRID_HOME}" ]]
   then
-    typeset LV_DB_RESOURCE_LIST
-    LV_DB_RESOURCE_LIST=$("${GV_GRID_HOME}/bin/crsctl" stat res -p -w "((TYPE = ora.database.type)) -n $(hostname | cut -d. -f1)" | awk -F= '
+    local LV_DB_RESOURCE_LIST LV_DB_RESOURCE_NAME_LIST
+    LV_DB_RESOURCE_LIST=$(crsctl_stat_res "ora.database.type" "NAME,ACL,DB_UNIQUE_NAME,ORACLE_HOME,USR_ORA_ENV,GEN_USR_ORA_INST_NAME" | awk -F= '
       BEGIN{
         v_prefix="";
       }
       /^NAME=/{
+        print "";
         v_prefix=$2;
       }
       /^$/{
@@ -2485,10 +3948,11 @@ list_sids() {
       }' | sort -u
     )
     LV_DB_RESOURCE_NAME_LIST=$(echo "${LV_DB_RESOURCE_LIST}" | awk -F= '/:NAME=/{print $2}')
+    local LV_RES
     for LV_RES in ${LV_DB_RESOURCE_NAME_LIST}
     do
       typeset LV_ENV_VARS
-      LV_ENV_VARS="$(echo "${LV_DB_RESOURCE_LIST}" | grep "^${LV_RES}:" | sed "s/^${LV_RES}://g" | awk -v hn="$(hostname | cut -d. -f1)" -F= '
+      LV_ENV_VARS="$(echo "${LV_DB_RESOURCE_LIST}" | grep "^${LV_RES}:" | sed "s/^${LV_RES}://g" | awk -F= '
         BEGIN{
           sid_set = 0;
           printf("unset LV_DB_UNIQUE_NAME\n");
@@ -2497,26 +3961,17 @@ list_sids() {
           printf("unset LV_INST_NAME\n");
           printf("unset LV_PROC_USER\n");
         }
-        /^(ACL|DB_UNIQUE_NAME|USR_ORA_INST_NAME|USR_ORA_INST_NAME@SERVERNAME\(.*\)|GEN_USR_ORA_INST_NAME|GEN_USR_ORA_INST_NAME@SERVERNAME\(.*\)|ORACLE_HOME|USR_ORA_ENV=TNS_ADMIN)=/{
+        /^(ACL|DB_UNIQUE_NAME|ORACLE_HOME|USR_ORA_ENV=TNS_ADMIN|GEN_USR_ORA_INST_NAME)=/{
           if ($1 == "ACL") {
             split($2, lv_acls, ",");
             split(lv_acls[1], lv_owner_acl, ":");
             printf("typeset LV_PROC_USER=%s\n", lv_owner_acl[2]);
           } else if ($1 == "DB_UNIQUE_NAME") {
             printf("typeset LV_DB_UNIQUE_NAME=%s\n", $2);
-          } else if ($1 == "USR_ORA_ENV" && $2 == "TNS_ADMIN") {
-            printf("typeset LV_TNS_ADMIN=%s\n", $3);
           } else if ($1 == "ORACLE_HOME") {
             printf("typeset LV_ORA_HOME=%s\n", $2);
-          } else if ($1 == "USR_ORA_INST_NAME@SERVERNAME("hn")") {
-            printf("typeset LV_INST_NAME=%s\n", $2);
-            sid_set = 1;
-          } else if ($1 == "GEN_USR_ORA_INST_NAME@SERVERNAME("hn")") {
-            printf("typeset LV_INST_NAME=%s\n", $2);
-            sid_set = 1;
-          } else if (sid_set == 0 && $1 == "USR_ORA_INST_NAME" && $2 != "") {
-            printf("typeset LV_INST_NAME=%s\n", $2);
-            sid_set = 1;
+          } else if ($1 == "USR_ORA_ENV" && $2 == "TNS_ADMIN") {
+            printf("typeset LV_TNS_ADMIN=%s\n", $3);
           } else if (sid_set == 0 && $1 == "GEN_USR_ORA_INST_NAME" && $2 != "") {
             printf("typeset LV_INST_NAME=%s\n", $2);
             sid_set = 1;
@@ -2532,7 +3987,7 @@ list_sids() {
         local LV_COMMENT
         LV_COMMENT="(crs,${GV_T_GREEN}up${GV_CCLR})"
         ## Check if LV_INST_NAME is found in running instances
-        if ! echo "${LV_PROC_LIST}" | grep -Eq ",[[:alpha:]]+_smon_${LV_INST_NAME}$"
+        if ! echo "${LV_PROC_LIST}" | grep -E ",[[:alpha:]]+_smon_${LV_INST_NAME}$" >/dev/null
         then
           LV_COMMENT="(crs,${GV_T_RED}down${GV_CCLR})"
         fi
@@ -2541,7 +3996,6 @@ list_sids() {
         generate_alias_for_sid "${LV_INST_NAME}" "${LV_ORA_HOME}" "${LV_TNS_ADMIN}"
         generate_alias_for_dbuniquename "${LV_DB_UNIQUE_NAME}" "${LV_INST_NAME}"
         GV_DB_SID_LIST[${#GV_DB_SID_LIST[@]}]="${LV_INST_NAME}"
-        GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_INST_NAME}"
       fi
     done
   fi
@@ -2551,35 +4005,43 @@ list_sids() {
   for LV_PROC in ${LV_PROC_LIST}
   do
     local LV_PROC_USER LV_PROC_ARGS LV_TYPE LV_COMMENT LV_SID
-    LV_PROC_USER="$(echo "${LV_PROC}" | cut -d, -f1)"
-    LV_PROC_ARGS="$(echo "${LV_PROC}" | cut -d, -f2)"
-    LV_TYPE="$(echo "${LV_PROC_ARGS}" | cut -d_ -f1)"
+    LV_PROC_USER="${LV_PROC%%,*}"
+    LV_PROC_ARGS="${LV_PROC#*,}"
+    LV_TYPE="${LV_PROC_ARGS%%_*}"
     LV_COMMENT="(${GV_T_GREEN}up${GV_CCLR})"
     if [[ "${LV_TYPE}" == "ora" ]]
     then
       LV_TYPE="db"
     fi
-    LV_SID="$(echo "${LV_PROC_ARGS}" | cut -d_ -f3-)"
+    LV_SID="${LV_PROC_ARGS#*_}"
+    LV_SID="${LV_SID#*_}"
     if ! in_list "${LV_SID}" "${GV_ALIAS_LIST[@]}" && [[ -n "${LV_PROC_USER}" ]]
     then
-      local LV_SID_LC LV_ORATAB LV_ORA_HOME
-      LV_SID_LC="$(echo "$LV_SID" | to_lower)"
-      LV_ORATAB="$(grep "^${LV_SID}:" /etc/oratab 2>/dev/null)"
-      LV_ORA_HOME="$(echo "${LV_ORATAB}" | cut -d: -f2)"
+      local LV_SID_LC LV_ORATAB LV_ORA_HOME LV_TMP
+      LV_SID_LC="$(to_lower <<< "${LV_SID}")"
+      LV_ORATAB="$(grep -m1 "^${LV_SID}:" /etc/oratab 2>/dev/null)"
+      LV_TMP="${LV_ORATAB#*:}"
+      LV_ORA_HOME="${LV_TMP%%:*}"
       if [[ "${LV_IS_RAC}" == "TRUE" && -z "${LV_ORA_HOME}" ]]
       then
-        LV_ORATAB="$(grep "^${LV_SID%?}:" /etc/oratab)"
-        LV_ORA_HOME="$(echo "${LV_ORATAB}" | cut -d: -f2)"
+        LV_ORATAB="$(grep -m1 "^${LV_SID%?}:" /etc/oratab 2>/dev/null)"
+        LV_TMP="${LV_ORATAB#*:}"
+        LV_ORA_HOME="${LV_TMP%%:*}"
       fi
       if [[ "${LV_SID}" != "-MGMTDB" ]]
       then
+        ## Without oratab entry: ORACLE_HOME from the environment of the process
+        if [[ "${LV_TYPE}" != "asm" && -z "${LV_ORA_HOME}" ]]
+        then
+          LV_ORA_HOME="$(get_oracle_home_from_process "${LV_SID}")"
+        fi
         ## Format-width for "COMMENT"-column adjusted for 12 (8+4) invisible format characters (see top of script)
         printf "%-5s  %-10s   %-16s %-25s             %s\n"  "${LV_TYPE}" "${LV_PROC_USER}" "${LV_SID}" "${LV_COMMENT}" "${LV_ORA_HOME}"
-        if [[ "${LV_TYPE}" != "asm" ]] && ! in_list "${LV_SID}" "${GV_ALIAS_LIST[@]}"
+        ## Without known ORACLE_HOME no alias is possible
+        if [[ "${LV_TYPE}" != "asm" && -n "${LV_ORA_HOME}" ]]
         then
           generate_alias_for_sid "${LV_SID}" "${LV_ORA_HOME}"
           GV_DB_SID_LIST[${#GV_DB_SID_LIST[@]}]="${LV_SID}"
-          GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_SID}"
         fi
       fi
     fi
@@ -2599,15 +4061,16 @@ list_sids() {
       continue
     fi
 
-    typeset LV_ORATAB LV_ORA_HOME LV_HOME_OWNER
-    LV_ORATAB="$(grep "^${LV_SID}:" /etc/oratab 2>/dev/null)"
-    LV_ORA_HOME="$(echo "${LV_ORATAB}" | cut -d: -f2)"
+    typeset LV_ORATAB LV_ORA_HOME LV_HOME_OWNER LV_TMP
+    LV_ORATAB="$(grep -m1 "^${LV_SID}:" /etc/oratab 2>/dev/null)"
+    LV_TMP="${LV_ORATAB#*:}"
+    LV_ORA_HOME="${LV_TMP%%:*}"
     LV_HOME_OWNER="$(mystat "${LV_ORA_HOME}")"
 
     if [[ -n "${GV_GRID_HOME}" ]]
     then
-      typeset LV_DB_RESOURCE_LIST LV_ENV_VARS
-      typeset -l LV_SID_LOWER=${LV_SID}
+      local LV_SID_LOWER
+      LV_SID_LOWER="$(to_lower <<< "${LV_SID}")"
       if alias "${LV_SID_LOWER}" 1>/dev/null 2>&1
       then
         # We already created an alias for this SID (or DB_UNIQUE_NAME) -> ignore
@@ -2618,7 +4081,7 @@ list_sids() {
     local LV_COMMENT="(oratab,${GV_T_RED}down${GV_CCLR})"
     if [[ "${LV_SID}" != "-MGMTDB" ]]
     then
-      if echo "${LV_SID}" | grep -q "^\+ASM"
+      if echo "${LV_SID}" | grep "^\+ASM" >/dev/null
       then
         LV_TYPE="asm"
         LV_HOME_OWNER=""
@@ -2635,7 +4098,7 @@ list_sids() {
         else
           LV_TYPE="unkn"
         fi
-      	## "dummy" format codes, to prevent problems with formatting in following printf
+        ## "dummy" format codes, to prevent problems with formatting in following printf
         LV_COMMENT="${GV_T_WHITE}(oratab)${GV_CCLR}"
       fi
       ## Format-width for "COMMENT"-column adjusted for 12 (8+4) invisible format characters (see top of script)
@@ -2644,30 +4107,30 @@ list_sids() {
       then
         generate_alias_for_sid "${LV_SID}" "${LV_ORA_HOME}"
         GV_DB_SID_LIST[${#GV_DB_SID_LIST[@]}]="${LV_SID}"
-        GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_SID}"
       fi
     fi
   done
 }
 list_listener() {
-  local LV_ORA_LSNR_HOME LV_ORA_LSNR_USER LV_COMMENT LV_LSNR_PS_INFO
+  local LV_ORA_LSNR_HOME LV_ORA_LSNR_USER LV_COMMENT LV_LSNR_PS_INFO LV_ORA_LSNR_LIST LV_ORA_LSNR_NAME
   while read -r LV_LSNR_PS_INFO
   do
-    LV_COMMENT="(${GV_T_GREEN}up${GV_CCLR})"
-    LV_ORA_LSNR_NAME="$(echo "${LV_LSNR_PS_INFO}" | awk '{print $3}')"
-    LV_ORA_LSNR_HOME="$(echo "${LV_LSNR_PS_INFO}" | awk '{print $2}' | sed 's|/bin/tnslsnr||')"
-    LV_ORA_LSNR_USER="$(echo "${LV_LSNR_PS_INFO}" | awk '{print $1}')"
-    if [[ -z "${LV_ORA_LSNR_HOME}" ]]
+    if [[ -n "${LV_LSNR_PS_INFO}" ]]
     then
-      echo "Cannot determine listener ORACLE_HOME for listener \"${LV_ORA_LSNR_NAME}\"." 1>&2
-      continue
+      LV_COMMENT="(${GV_T_GREEN}up${GV_CCLR})"
+      LV_ORA_LSNR_NAME="$(echo "${LV_LSNR_PS_INFO}" | awk '{print $3}')"
+      LV_ORA_LSNR_HOME="$(echo "${LV_LSNR_PS_INFO}" | awk '{print $2}' | sed 's|/bin/tnslsnr||')"
+      LV_ORA_LSNR_USER="$(echo "${LV_LSNR_PS_INFO}" | awk '{print $1}')"
+      if [[ -z "${LV_ORA_LSNR_HOME}" ]]
+      then
+        echo "Cannot determine listener ORACLE_HOME for listener \"${LV_ORA_LSNR_NAME}\"." 1>&2
+        continue
+      fi
+      generate_alias_for_listener "${LV_ORA_LSNR_NAME}" "${LV_ORA_LSNR_HOME}"
+      printf "%-5s  %-10s   %-16s %-25s             %s\n"  "lsnr" "${LV_ORA_LSNR_USER}" "${LV_ORA_LSNR_NAME}" "${LV_COMMENT}" "${LV_ORA_LSNR_HOME}"
     fi
-    generate_alias_for_listener "${LV_ORA_LSNR_NAME}" "${LV_ORA_LSNR_HOME}"
-    GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_ORA_LSNR_NAME}"
-    printf "%-5s  %-10s   %-16s %-25s             %s\n"  "lsnr" "${LV_ORA_LSNR_USER}" "${LV_ORA_LSNR_NAME}" "${LV_COMMENT}" "${LV_ORA_LSNR_HOME}"
   done <<< "$(
-      # shellcheck disable=SC2009
-      ps -eo user,args | grep -E "tnslsnr[ ]+"
+      ps -eo user,args | grep -E "tnslsnr[ ]+" | sort
     )"
 
   ## Read lines from /etc/oratab that contain the startup-flag "L"
@@ -2681,9 +4144,10 @@ list_listener() {
       continue
     fi
 
-    typeset LV_ORATAB
-    LV_ORATAB="$(grep "^${LV_ORA_LSNR_NAME}:" /etc/oratab 2>/dev/null)"
-    LV_ORA_LSNR_HOME="$(echo "${LV_ORATAB}" | cut -d: -f2)"
+    local LV_ORATAB LV_TMP LV_TYPE
+    LV_ORATAB="$(grep -m1 "^${LV_ORA_LSNR_NAME}:" /etc/oratab 2>/dev/null)"
+    LV_TMP="${LV_ORATAB#*:}"
+    LV_ORA_LSNR_HOME="${LV_TMP%%:*}"
     LV_ORA_LSNR_USER="$(mystat "${LV_ORA_LSNR_HOME}")"
 
     local LV_COMMENT="(oratab,${GV_T_RED}down${GV_CCLR})"
@@ -2697,52 +4161,31 @@ list_listener() {
     fi
     ## Format-width for "COMMENT"-column adjusted for 12 (8+4) invisible format characters (see top of script)
     printf "%-5s  %-10s   %-16s %-25s             %s\n"  "${LV_TYPE}" "${LV_ORA_LSNR_USER}" "${LV_ORA_LSNR_NAME}" "${LV_COMMENT}" "${LV_ORA_LSNR_HOME}"
-    if [[ "${LV_TYPE}" != "asm" ]]
-    then
-      generate_alias_for_listener "${LV_ORA_LSNR_NAME}" "${LV_ORA_LSNR_HOME}"
-      GV_ALIAS_LIST[${#GV_ALIAS_LIST[@]}]="${LV_ORA_LSNR_NAME}"
-    fi
+    generate_alias_for_listener "${LV_ORA_LSNR_NAME}" "${LV_ORA_LSNR_HOME}"
   done
 }
 clear_aliases() {
-  local LV_CLEARED_ALIASES
-  local LV_ALIAS_LC
+  local LV_ALIAS
   for LV_ALIAS in "${GV_ALIAS_LIST[@]}"
   do
-    if ! in_list "${LV_ALIAS}" "${LV_CLEARED_ALIASES[@]}"
+    if alias "${LV_ALIAS}" 1>/dev/null 2>&1
     then
-      if alias "${LV_ALIAS}" 1>/dev/null 2>&1
-      then
-        if ! unalias "${LV_ALIAS}" 2>/dev/null
-        then
-          echo "Error when removing alias \"${LV_ALIAS}\"..."
-        fi
-        LV_CLEARED_ALIASES[${#LV_CLEARED_ALIASES[@]}]="${LV_ALIAS}"
-      fi
-    fi
-
-    LV_ALIAS_LC=$(echo "${LV_ALIAS}" | to_lower)
-    if ! in_list "${LV_ALIAS_LC}" "${LV_CLEARED_ALIASES[@]}"
-    then
-      if alias "${LV_ALIAS_LC}" 1>/dev/null 2>&1
-      then
-        if ! unalias "${LV_ALIAS_LC}" 2>/dev/null
-        then
-          echo "Error when removing alias \"${LV_ALIAS_LC}\"..."
-        fi
-        LV_CLEARED_ALIASES[${#LV_CLEARED_ALIASES[@]}]="${LV_ALIAS_LC}"
-      fi
+      unalias "${LV_ALIAS}" 2>/dev/null
     fi
   done
   unset GV_ALIAS_LIST
 }
 distribute_env () {
-  for LV_HOST in $("${GV_GRID_HOME}/bin/olsnodes" | grep -v "$(hostname -s)" )
-  do
-    # shellcheck disable=2029 # The variable is supposed to be expanded on the client side
-    ssh "${LV_HOST}" "mkdir -p \"${GV_SCRIPT_DIR}\""
-    scp "${GV_SOURCED_SCRIPT}" "${LV_HOST}":"${GV_SOURCED_SCRIPT}"
-  done
+  local LV_HOST
+  if is_rac
+  then
+    for LV_HOST in $("${GV_GRID_HOME}/bin/olsnodes" | grep -vx "${HOSTNAME%%.*}" )
+    do
+      # shellcheck disable=2029 # The variable is supposed to be expanded on the client side
+      ssh "${LV_HOST}" "mkdir -p \"${GV_SCRIPT_DIR}\""
+      scp "${GV_SOURCED_SCRIPT}" "${LV_HOST}":"${GV_SOURCED_SCRIPT}"
+    done
+  fi
 }
 read_proxy() {
   local LV_PROXY_URL
@@ -2751,13 +4194,15 @@ read_proxy() {
   printf "Currently the environment the following proxy defined:\n"
   printf "  HTTPS_PROXY=\"%s\"\n" "${HTTPS_PROXY}"
   printf "Press <ENTER> to keep this unchanged\n"
+  printf "Enter single space to clear HTTPS_PROXY variable\n"
   printf "\n"
   read -r -p "Enter proxy (Format: [protocol://]<host>[:port]) to access internet servers: " LV_PROXY_URL
-  if [[ -n "${LV_PROXY_URL}" ]]
+  if [[ "${LV_PROXY_URL}" == " " ]]
+  then
+    unset HTTPS_PROXY
+  elif [[ -n "${LV_PROXY_URL}" ]]
   then
     export HTTPS_PROXY="${LV_PROXY_URL}"
-  else
-    unset HTTPS_PROXY
   fi
 }
 update_autoupgrade() {
@@ -2784,74 +4229,90 @@ update_autoupgrade() {
   fi
 }
 update_ocenv() {
-  local RET_CODE
   read_proxy
-  RET_CODE=$?
 
-  if [[ "${RET_CODE}" -eq 0 ]]
+  if curl -f -L https://raw.githubusercontent.com/opitzconsulting/oracle-scripts/main/ocenv > "${GV_SOURCED_SCRIPT}.tmp" \
+     && [[ "$(head -n1 "${GV_SOURCED_SCRIPT}.tmp")" == "$(head -n1 "${GV_SOURCED_SCRIPT}")" ]]
   then
-    if curl https://raw.githubusercontent.com/opitzconsulting/oracle-scripts/main/ocenv > "${GV_SOURCED_SCRIPT}.tmp"
-    then
-      mv "${GV_SOURCED_SCRIPT}.tmp" "${GV_SOURCED_SCRIPT}"
-    fi
+    mv "${GV_SOURCED_SCRIPT}.tmp" "${GV_SOURCED_SCRIPT}"
+    distribute_env
+  else
+    echo "Download failed or file is not a valid ocenv script. Keeping current version." 1>&2
+    rm -f "${GV_SOURCED_SCRIPT}.tmp"
+    return 1
   fi
-  distribute_env
 }
 pull_ocenv_main() {
   update_ocenv
 }
 
-get_tpt_oracle() {
-  local RET_CODE
-  read_proxy
-  RET_CODE=$?
+################################################################################
+# Download a GitHub repository as ZIP and extract it into GV_SQL_DIR
+#
+# Parameters: $1 - download URL
+#             $2 - name of the top-level directory inside the ZIP file
+#             $3 - name of the target directory below GV_SQL_DIR
+################################################################################
+install_github_zip() {
+  local LC_URL="${1}" LC_EXTRACT_NAME="${2}" LC_TARGET_NAME="${3}"
+  local LV_ZIP_FILE LV_EXTRACT_DIR LV_RET_CODE=0
 
-  if [[ "${RET_CODE}" -eq 0 ]]
+  if [[ -z "${GV_SQL_DIR}" || ! -d "${GV_SQL_DIR}" ]]
   then
-    if curl -G https://codeload.github.com/tanelpoder/tpt-oracle/zip/master > "${GV_SQL_DIR}/tpt-oracle-master.zip"
-    then
-      if cd "${GV_SQL_DIR}"
-      then
-        unzip tpt-oracle-master.zip -d "${GV_SQL_DIR}"
-        rm -rf "${GV_SQL_DIR}/tpt"
-        mv "${GV_SQL_DIR}/tpt-oracle-master" "${GV_SQL_DIR}/tpt"
-      fi
-    fi
-    set_sql_path_vars
+    echo "SQL directory \"${GV_SQL_DIR}\" does not exist. Abort." 1>&2
+    return 1
   fi
+  LV_ZIP_FILE="${GV_SQL_DIR}/${LC_EXTRACT_NAME}.zip"
+  LV_EXTRACT_DIR="${GV_SQL_DIR}/${LC_EXTRACT_NAME}"
+
+  read_proxy
+  ## Remove leftovers of a previous failed run, otherwise unzip prompts
+  rm -rf "${LV_EXTRACT_DIR}"
+  if curl -f -L -o "${LV_ZIP_FILE}" "${LC_URL}" \
+     && unzip -q -o "${LV_ZIP_FILE}" -d "${GV_SQL_DIR}" \
+     && [[ -d "${LV_EXTRACT_DIR}" ]]
+  then
+    rm -rf "${GV_SQL_DIR:?}/${LC_TARGET_NAME}"
+    mv "${LV_EXTRACT_DIR}" "${GV_SQL_DIR}/${LC_TARGET_NAME}"
+  else
+    echo "Download or extraction of \"${LC_URL}\" failed. Keeping current version." 1>&2
+    LV_RET_CODE=1
+  fi
+  rm -rf "${LV_ZIP_FILE}" "${LV_EXTRACT_DIR}"
+  set_sql_path_vars
+  return "${LV_RET_CODE}"
+}
+
+get_tpt_oracle() {
+  install_github_zip "https://codeload.github.com/tanelpoder/tpt-oracle/zip/master" \
+    "tpt-oracle-master" "tpt"
 }
 
 get_sqlzauberkasten_oracle() {
-  local RET_CODE
-  read_proxy
-  RET_CODE=$?
-
-  if [[ "${RET_CODE}" -eq 0 ]]
-  then
-    if curl -G https://github.com/Rendanic/SQL-Zauberkasten/archive/refs/heads/master.zip > "${GV_SQL_DIR}/SQL-Zauberkasten-master.zip"
-    then
-      if cd "${GV_SQL_DIR}"
-      then
-        unzip SQL-Zauberkasten-master.zip -d "${GV_SQL_DIR}"
-        rm -rf "${GV_SQL_DIR}/zauberkasten"
-        mv "${GV_SQL_DIR}/SQL-Zauberkasten-master" "${GV_SQL_DIR}/zauberkasten"
-      fi
-    fi
-    set_sql_path_vars
-  fi
+  install_github_zip "https://github.com/Rendanic/SQL-Zauberkasten/archive/refs/heads/master.zip" \
+    "SQL-Zauberkasten-master" "zauberkasten"
 }
 
 list_env() {
+  local LV_ORACLE_SID="${ORACLE_SID}"
   clroraenv
   clear_aliases
+  detect_grid_infrastructure_and_asm
   list_homes
   list_sids
   list_listener
-  if [[ -n "${GV_DEFAULT_ENV_NAME}" ]]
+  if in_list "${LV_ORACLE_SID}" "${GV_DB_SID_LIST[@]}"
+  then
+    local LV_EXPAND_ALIASES
+    LV_EXPAND_ALIASES="$(shopt -p expand_aliases)"
+    shopt -s expand_aliases
+    eval "${LV_ORACLE_SID}"
+    eval "${LV_EXPAND_ALIASES}"
+  elif [[ -n "${GV_DEFAULT_ENV_NAME}" ]]
   then
     if ! eval "${GV_DEFAULT_ENV_NAME}"
     then
-      echo "Failed to source environment specified in variable \"GV_DEFAULT_ENV_NAME\" in ~/.ocenv" 1>&2
+      echo "Failed to source environment specified in variable \"GV_DEFAULT_ENV_NAME\" in ~/.ocenvrc" 1>&2
     fi
   elif [[ -n "${GV_GRID_HOME_NAME}" ]]
   then
@@ -2860,7 +4321,7 @@ list_env() {
 }
 show_env_version() {
   echo "#####################################################################################"
-  echo "## Version: ${GV_OCENV_VERSION}"
+  echo "## Version: ${GV_OCENV_VERSION} (${GV_OCENV_BUILD})"
   echo "## get command overview by typing envhelp"
   echo "#####################################################################################"
 }
@@ -2869,7 +4330,7 @@ unset ORACLE_HOME
 detect_grid_infrastructure_and_asm
 if [[ "${GV_TTY}" -eq 0 ]]
 then
-  wintitle "${USER}@$(hostname -s)"
+  wintitle "${USER}@${HOSTNAME%%.*}"
   show_env_version
   list_env
 fi
