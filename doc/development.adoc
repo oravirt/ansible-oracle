@@ -924,7 +924,7 @@ The following scenarios are existing in the `ansible-oracle profect.
 | dbfs-ol10 | Same as `dbfs` on OL10: Oracle AI Database 26ai with module tests. Requires installation media in /vagrant on local host.
 | dataguard | Data Guard on OL10 with Oracle AI Database 26ai: 2 containers `dataguard-1` (primary) and `dataguard-2` (standby created by `oradb_standby`), broker configuration `DG1`. Side-effect: switchover tests, see <<dataguard-tests>>. Requires installation media in /vagrant on local host.
 | default | Stage for testing common and orahost roles with different Distributions.
-| download | Download of the gold images for all other scenarios into /vagrant (only missing ones, see <<molecule-gold-images>>) and test of the patch download with AutoUpgrade through a proxy with authentication.
+| download | Download of the gold images for all other scenarios into /vagrant (only missing ones, see <<molecule-gold-images>>) and test of the patch download with AutoUpgrade through a proxy with authentication, also on the controller with inventory name and other OS user (`autoupgrade_local_host`, `autoupgrade_local_become_user`).
 | golden | Create Golden-Image for installation from dbfs.
 | ahf | AHF Fleet Insights with repository in a container with Oracle Database Free and AHF registered as client: 2 containers `ahf` and `ahf-db`, network `molecule-ahf`. Requires a MOS login (downloads) and `AHFFI-LINUX_v*.zip`, see <<ahf-tests>>.
 | seha | Oracle Standard Edition High Availability (SEHA), step 1: Grid Infrastructure 26ai as 2 node cluster (`seha-1`, `seha-2`), ASM disks as loop devices like in `rac`. Own networks and volume, runs in parallel to `rac`. Step 2: SE2 19c home on every node and the SEHA database `SEHADB` (`oracle_db_type: SEHA`). `local_listener` with an alias per node (VIP). Side-effect: relocation and failover of the database (`docker kill` of the node with the instance) and out-of-place patching of the SE2 home as last step. `task start S=seha` starts the cluster after a restart of WSL/docker. Requires installation media in /vagrant on local host.
@@ -1031,6 +1031,10 @@ The list is defined in `extensions/molecule/download/gold_images.yml` and follow
 * `autoupgrade.jar` is downloaded from Oracle through the proxy into the container (`/u01/stage`),
   `MOLECULE_SW_DIR` needs no `autoupgrade.jar`.
 * `verify.yml` fails, when a gold image is missing in /vagrant.
+* A second play of `converge.yml` tests AutoUpgrade on the controller with inventory name and other OS user:
+  the container `download` is the controller (`autoupgrade_local_host: download`, `autoupgrade_local_become_user: oracle`),
+  one small patch is downloaded below the home of `oracle`. `side_effect.yml` tests the failing checks
+  (become without user, conflict with `ansible_become_user`) and `verify.yml` checks owner and location of the files.
 
 .set environment variables for support.oracle.com login
 ----

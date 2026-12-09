@@ -8,6 +8,11 @@
 # The check of the connection (proxy_check.yml) must fail before the keystore is used,
 # Squid must log TCP_DENIED/407 and the keystore must stay unchanged.
 # The error message of the role is shown for review.
+#
+# 4. negative test: autoupgrade_run_local with become of the controller without a user
+# 5. negative test: autoupgrade_local_become_user conflicts with ansible_become_user of the controller
+#    => both checks (local_check.yml) fail before the first task on the controller,
+#       nothing is created in /root (connection user of the container)
 - name: Side-Effect - Check of the connection with correct proxy password
   hosts: dbservers
   # facts are needed by the role dependencies (orasw_meta)
@@ -203,3 +208,128 @@
           failed: {{ _side_effect3_failed }}, task: {{ _side_effect3_failed_task | default('-') }},
           new 407: {{ _side_effect3_407_after.stdout_lines | length - _side_effect3_407_before.stdout | int }},
           keystore unchanged: {{ _side_effect3_keystore_after.stat.checksum | default('') == _side_effect3_keystore_before.stat.checksum | default('') }}
+
+# Negative tests for the checks in local_check.yml (autoupgrade_local_host with become settings).
+# The role reads hostvars[autoupgrade_local_host]. Play vars are NOT part of hostvars[...]
+# (verified: hostvars of the play host contain no vars: of the play), set_fact would change the host download
+# for all later plays. ansible.builtin.add_host creates a host with host_vars in the inventory of the run
+# without side effects on download: it is only used as autoupgrade_local_host
+# and is never connected, because the checks fail before the first task.
+# autoupgrade_local_home points to /root/autoupgrade: the files would be created there,
+# if the checks did not stop the role (verified below).
+- name: Side-Effect - become of the controller without user and become user conflicting with the controller
+  hosts: dbservers
+  gather_facts: true
+  vars_files:
+    - proxy_vars.yml
+  vars:
+    http_proxy: "{{ download_proxy_url }}"
+    https_proxy: "{{ download_proxy_url }}"
+    no_proxy: localhost,127.0.0.1
+    autoupgrade_proxy_username: "{{ download_proxy_username }}"
+    autoupgrade_proxy_password: "{{ download_proxy_password }}"
+    oracle_user: oracle
+    autoupgrade_run_local: true
+    autoupgrade_local_home: /root/autoupgrade
+    is_sw_source_local: false
+    autoupgrade_jar_filesource: "{{ autoupgrade_jar_url }}"
+    autoupgrade_download_dir: "/home/{{ oracle_user }}/download"
+    autoupgrade_download_patches:
+      - target_version: 19
+        patch: OPATCH
+        gold_image: "NO"
+  tasks:
+    - name: Controller with ansible_become and without user
+      ansible.builtin.add_host:
+        name: download-become-without-user
+        ansible_host: "{{ inventory_hostname }}"
+        ansible_become: true
+
+    - name: Controller with ansible_become_user root
+      ansible.builtin.add_host:
+        name: download-become-user-root
+        ansible_host: "{{ inventory_hostname }}"
+        ansible_become: true
+        ansible_become_user: root
+
+    - name: /root/autoupgrade before the tests
+      ansible.builtin.stat:
+        path: /root/autoupgrade
+        get_checksum: false
+      register: _side_effect_root_before
+
+    - name: Download patches with become of the controller without user
+      block:
+        - name: Download patches
+          ansible.builtin.include_role:
+            name: opitzconsulting.ansible_oracle.autoupgrade
+            tasks_from: download_patches.yml
+          vars:
+            autoupgrade_local_host: download-become-without-user
+            autoupgrade_local_become_user: ""
+
+        - name: Download did not fail
+          ansible.builtin.set_fact:
+            _side_effect4_failed: false
+
+      rescue:
+        - name: Download failed as expected
+          ansible.builtin.set_fact:
+            _side_effect4_failed: true
+            _side_effect4_failed_task: "{{ ansible_failed_task.name | default('') }}"
+            _side_effect4_failed_msg: "{{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+
+    - name: Download patches with autoupgrade_local_become_user conflicting with ansible_become_user
+      block:
+        - name: Download patches
+          ansible.builtin.include_role:
+            name: opitzconsulting.ansible_oracle.autoupgrade
+            tasks_from: download_patches.yml
+          vars:
+            autoupgrade_local_host: download-become-user-root
+            autoupgrade_local_become_user: "{{ oracle_user }}"
+
+        - name: Download did not fail
+          ansible.builtin.set_fact:
+            _side_effect5_failed: false
+
+      rescue:
+        - name: Download failed as expected
+          ansible.builtin.set_fact:
+            _side_effect5_failed: true
+            _side_effect5_failed_task: "{{ ansible_failed_task.name | default('') }}"
+            _side_effect5_failed_msg: "{{ ansible_failed_result.msg | default(ansible_failed_result) }}"
+
+    - name: Error messages of the role (for review)
+      ansible.builtin.debug:
+        msg:
+          - "Failed task 1: {{ _side_effect4_failed_task | default('-') }}"
+          - "Message 1:     {{ _side_effect4_failed_msg | default('-') }}"
+          - "Failed task 2: {{ _side_effect5_failed_task | default('-') }}"
+          - "Message 2:     {{ _side_effect5_failed_msg | default('-') }}"
+
+    - name: /root/autoupgrade after the tests
+      ansible.builtin.stat:
+        path: /root/autoupgrade
+        get_checksum: false
+      register: _side_effect_root_after
+
+    - name: Assert both checks failed before the first task on the controller
+      ansible.builtin.assert:
+        that:
+          - _side_effect4_failed | bool
+          - _side_effect4_failed_task is search('Assert become settings on Ansible controller')
+          - _side_effect4_failed_msg is search('would run as root')
+          - _side_effect5_failed | bool
+          - _side_effect5_failed_task is search('Assert autoupgrade_local_become_user and host_vars of autoupgrade_local_host')
+          - _side_effect5_failed_msg is search('conflicts with the host_vars')
+          - _side_effect5_failed_msg is search('ansible_become_user.{1,4}root')
+          # nothing was executed as root
+          - _side_effect_root_after.stat.exists == _side_effect_root_before.stat.exists
+          - not _side_effect_root_after.stat.exists
+        fail_msg: >-
+          Expected: the checks of local_check.yml fail before the first task on the controller,
+          nothing is created in /root/autoupgrade.
+          become without user: failed {{ _side_effect4_failed }}, task '{{ _side_effect4_failed_task | default('-') }}',
+          conflict: failed {{ _side_effect5_failed }}, task '{{ _side_effect5_failed_task | default('-') }}',
+          /root/autoupgrade exists: {{ _side_effect_root_after.stat.exists }}

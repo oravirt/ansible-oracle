@@ -96,3 +96,63 @@
           Missing in {{ molecule_gold_image_dir }} (MOLECULE_SW_DIR):
           {{ _verify_gold_images.results | rejectattr('stat.exists') | map(attribute='item.name') | list }}
         success_msg: "{{ molecule_gold_images | map(attribute='name') | list }}"
+
+# AutoUpgrade on the controller (converge, second play): inventory name, become as oracle_user.
+# Everything is below the home of oracle_user, nothing in the home of the connection user (root).
+- name: Verify - AutoUpgrade on the controller as other OS user
+  hosts: dbservers
+  gather_facts: false
+  vars:
+    oracle_user: oracle
+  tasks:
+    - name: Get home of oracle_user
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ oracle_user }}"
+
+    - name: Paths
+      ansible.builtin.set_fact:
+        _verify_au_home: "{{ ansible_facts.getent_passwd[oracle_user][4] }}/autoupgrade"
+        _verify_au_download: "{{ ansible_facts.getent_passwd[oracle_user][4] }}/download"
+
+    - name: Check AutoUpgrade below the home of {{ oracle_user }}
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        get_checksum: false
+      loop:
+        - "{{ _verify_au_home }}"
+        - "{{ _verify_au_home }}/autoupgrade.jar"
+        - "{{ _verify_au_home }}/keystore/cwallet.sso"
+        - "{{ _verify_au_home }}/cfg/download_patches.cfg"
+        - "{{ _verify_au_home }}/log"
+        - "{{ _verify_au_download }}"
+      register: _verify_au_stat
+
+    - name: Downloaded patches
+      ansible.builtin.find:
+        paths: "{{ _verify_au_download }}"
+        patterns: "*.zip"
+        recurse: true
+      register: _verify_au_patches
+
+    - name: Check /root/autoupgrade
+      ansible.builtin.stat:
+        path: /root/autoupgrade
+        get_checksum: false
+      register: _verify_au_root
+
+    - name: Assert AutoUpgrade as {{ oracle_user }}
+      ansible.builtin.assert:
+        that:
+          - _verify_au_stat.results | rejectattr('stat.exists') | list | length == 0
+          - _verify_au_stat.results | rejectattr('stat.pw_name', 'equalto', oracle_user) | list | length == 0
+          - _verify_au_patches.files | length > 0
+          - _verify_au_patches.files | rejectattr('pw_name', 'equalto', oracle_user) | list | length == 0
+          - not _verify_au_root.stat.exists
+        fail_msg: >-
+          Missing or not owned by {{ oracle_user }}:
+          {{ _verify_au_stat.results | rejectattr('stat.exists') | map(attribute='item') | list }} /
+          {{ _verify_au_stat.results | rejectattr('stat.pw_name', 'equalto', oracle_user) | map(attribute='item') | list }},
+          patches: {{ _verify_au_patches.files | map(attribute='path') | list }},
+          /root/autoupgrade exists: {{ _verify_au_root.stat.exists }}
+        success_msg: "{{ _verify_au_patches.files | map(attribute='path') | list }}"

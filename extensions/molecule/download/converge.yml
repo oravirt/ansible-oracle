@@ -171,3 +171,53 @@
       loop: "{{ _molecule_gold_images_missing }}"
       loop_control:
         label: "{{ item.name }}"
+
+# AutoUpgrade on the Ansible controller with inventory name and other OS user (autoupgrade_run_local).
+# The container download plays the controller: autoupgrade_local_host is its inventory name (not localhost),
+# the connection user is root and all local tasks run with become as oracle_user (sudo is part of the image).
+# Everything is created below the home of oracle_user (verify.yml), nothing in /root.
+- name: Converge - AutoUpgrade on the controller with inventory name and other OS user
+  hosts: dbservers
+  gather_facts: true
+  any_errors_fatal: true
+  vars_files:
+    - proxy_vars.yml
+  vars:
+    http_proxy: "{{ download_proxy_url }}"
+    https_proxy: "{{ download_proxy_url }}"
+    no_proxy: localhost,127.0.0.1
+    autoupgrade_proxy_username: "{{ download_proxy_username }}"
+    autoupgrade_proxy_password: "{{ download_proxy_password }}"
+    # Java, oracle_user and pexpect were installed by the first play
+    oracle_user: oracle
+    oracle_group: oinstall
+    autoupgrade_run_local: true
+    autoupgrade_local_host: download
+    autoupgrade_local_become_user: "{{ oracle_user }}"
+    # autoupgrade_local_home: default is <home of oracle_user>/autoupgrade (getent)
+    # A copy from the real Ansible controller is not possible (the file would be in the container)
+    # => get_url through the proxy as oracle_user into autoupgrade_local_home
+    is_sw_source_local: false
+    autoupgrade_download_latest: false
+    autoupgrade_jar_filesource: "{{ autoupgrade_jar_url }}"
+    autoupgrade_download_use_oracle_sw_patches: false
+    # below the home of oracle_user: /u01 is owned by root and /vagrant is not writable
+    # (the directory is created by the role as oracle_user)
+    autoupgrade_download_dir: "/home/{{ oracle_user }}/download"
+  tasks:
+    # set_fact of the first play has precedence over play vars
+    # => replace the list with gold images by one small patch
+    - name: Small download only
+      ansible.builtin.set_fact:
+        autoupgrade_download_patches:
+          - target_version: 19
+            patch: OPATCH
+            gold_image: "NO"
+
+    # Not tagged molecule-idempotence-notest on purpose: a flapping second run (AutoUpgrade reports
+    # VALIDATED instead of LOCATED, or the MOS credential check in keystore.yml fails transiently)
+    # shows up in the idempotence step.
+    - name: Download patches on the controller as {{ oracle_user }}
+      ansible.builtin.import_role:
+        name: opitzconsulting.ansible_oracle.autoupgrade
+        tasks_from: download_patches.yml
