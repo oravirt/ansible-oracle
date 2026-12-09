@@ -1,0 +1,30 @@
+---
+# Home directory of the effective local become user on autoupgrade_local_host.
+# The user is autoupgrade_local_become_user or ansible_become_user (host_vars of autoupgrade_local_host).
+# Used for the default of autoupgrade_local_home (see _autoupgrade_local_user_home in vars/main.yml).
+# Executed only with autoupgrade_run_local and a become user.
+- name: autoupgrade | Get passwd entry of the local become user
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ _autoupgrade_local_become_user }}"
+    fail_key: false
+  delegate_to: "{{ autoupgrade_local_host }}"
+  run_once: true
+  register: _autoupgrade_local_become_user_getent
+  changed_when: false
+
+- name: autoupgrade | Assert local become user
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _autoupgrade_local_become_user_getent.ansible_facts.getent_passwd[_autoupgrade_local_become_user] is not none
+    fail_msg: >-
+      local become user '{{ _autoupgrade_local_become_user }}' does not exist
+      on autoupgrade_local_host '{{ autoupgrade_local_host }}'.
+  run_once: true
+
+- name: autoupgrade | Set home of the local become user
+  ansible.builtin.set_fact:
+    _autoupgrade_local_become_user_home: >-
+      {{ _autoupgrade_local_become_user_getent.ansible_facts.getent_passwd[_autoupgrade_local_become_user][4] }}
+  run_once: true

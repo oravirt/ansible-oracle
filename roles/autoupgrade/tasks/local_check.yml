@@ -1,0 +1,29 @@
+---
+# Checks of the become settings for tasks on the Ansible controller (autoupgrade_local_host).
+# ansible_become/ansible_become_user (host_vars of autoupgrade_local_host) override the task keywords.
+# Included before the first task on the controller (install.yml, keystore.yml).
+- name: autoupgrade | Assert become settings on Ansible controller
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - not (_autoupgrade_local_become | bool and _autoupgrade_local_become_user | length == 0)
+    fail_msg: >-
+      become is active for autoupgrade_local_host '{{ autoupgrade_local_host }}' (ansible_become) without a user.
+      AutoUpgrade would run as root. Set autoupgrade_local_become_user or ansible_become_user.
+  run_once: true
+
+- name: autoupgrade | Assert autoupgrade_local_become_user and host_vars of autoupgrade_local_host
+  ansible.builtin.assert:
+    quiet: true
+    that:
+      - _autoupgrade_local_hostvars.ansible_become_user | default('', true) in ['', autoupgrade_local_become_user]
+      - _autoupgrade_local_hostvars.ansible_become | default(true) | bool
+    fail_msg: >-
+      autoupgrade_local_become_user '{{ autoupgrade_local_become_user }}' conflicts with the host_vars of
+      autoupgrade_local_host '{{ autoupgrade_local_host }}'
+      (ansible_become_user: '{{ _autoupgrade_local_hostvars.ansible_become_user | default('') }}',
+      ansible_become: {{ _autoupgrade_local_hostvars.ansible_become | default('not set') }}).
+      Connection variables override the task keywords. Use the same user or remove the connection variable.
+  run_once: true
+  when:
+    - autoupgrade_local_become_user | default('', true) | length > 0

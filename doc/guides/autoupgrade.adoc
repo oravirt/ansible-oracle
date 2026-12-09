@@ -145,6 +145,157 @@ The molecule scenario `download` tests the proxy:
 `side_effect.yml` checks the connection with the correct and with a wrong password of the proxy,
 also with `autoupgrade_proxy_check: false` (check by `keystore.yml` after a connection failure, the keystore stays unchanged).
 
+=== Configuration
+
+The defaults of the role are enough to install `autoupgrade.jar` on the Ansible controller.
+The download of patches needs a few more variables, which have no usable default (`mos_username`, `mos_password` and the list of patches).
+The tables list the variables per use case.
+All variables are described in link:../../roles/autoupgrade/README.md[roles/autoupgrade/README.md].
+
+.Use cases
+[options="header,footer"]
+|=======================
+|Use case |`autoupgrade_run_local` |Description
+|(a) Download of patches on the Ansible controller |`true` (default) |AutoUpgrade runs on the Ansible controller as the user of Ansible. See <<Use case a: download of patches on the Ansible controller>>.
+|(b) Same, controller with inventory name or other OS user |`true` (default) |See <<Use case b: controller with inventory name or other OS user>>.
+|(c) Execution on the database servers |`false` |Installation of AutoUpgrade on the database servers, upgrade of PDBs. See <<Use case c: execution on the database servers>>.
+|=======================
+
+NOTE: With `autoupgrade_run_local: true` the tasks are executed only once (`run_once`) with the variables of the *first host* in the play.
+See <<Execution on Ansible controller or database server>>.
+
+==== Use case a: download of patches on the Ansible controller
+
+.Variables
+[options="header,footer"]
+|=======================
+|Variable |Required |Default |Purpose
+4+|_Where AutoUpgrade lives_
+|`autoupgrade_local_home` |no |`$HOME/autoupgrade` of the user running Ansible |Directory for `autoupgrade.jar`, config files, logs (`log`) and the keystore. Created by `install.yml`, must be writable.
+|`autoupgrade_local_java_home` |no |empty: `java` from `PATH` |`JAVA_HOME` for AutoUpgrade. `assert.yml` fails, when `java -version` does not run.
+4+|_Software repository_
+|`oracle_sw_source_local` |*yes, practically* |`/tmp` |Directory on the controller. `autoupgrade.jar` is read from it, and it is the default of `autoupgrade_download_dir`. The directory must exist for `autoupgrade_download_latest` (`get_url` does not create it).
+|`is_sw_source_local` |no |`true` |Must be `true` on the controller for `autoupgrade_download_latest`. With `false` (and `oracle_sw_copy` or `autoupgrade_run_local: true`) `install.yml` downloads the jar from `oracle_sw_source_www` or from the URL in `autoupgrade_jar_filesource`.
+|`autoupgrade_jar` / `autoupgrade_jar_filesource` |no |`autoupgrade.jar` |Default: `oracle_sw_source_local/autoupgrade.jar`. `autoupgrade_jar_filesource` is the full path on the controller including the filename (a URL only with `is_sw_source_local: false`).
+|`autoupgrade_download_latest` |*one of the two* |`false` |`true`: the latest `autoupgrade.jar` is downloaded from `autoupgrade_jar_url` into the software repository. Alternative: `autoupgrade.jar` already exists in `oracle_sw_source_local` (`copy` fails without it). See <<Download the latest version>>.
+4+|_My Oracle Support_
+|`mos_username`, `mos_password` |*yes* with `autoupgrade_keystore_manage: true` (default) |none |Credentials for the keystore. `keystore.yml` fails without them. With `autoupgrade_keystore_manage: false` an existing `autoupgrade_keystore/cwallet.sso` is required instead. Use Ansible Vault. See <<Keystore for My Oracle Support>>.
+|`autoupgrade_keystore_password` |no |SHA256 of `mos_password` |At least 16 characters. The default is derived from `mos_password`.
+4+|_What to download_
+|`autoupgrade_download_patches` |*one of the two* |`[]` |List of patches (`target_version`, `patch`, ...). See <<_autoupgrade_download_patches,autoupgrade_download_patches>>.
+|`oracle_sw_patches`, `db_homes_installed` / `db_homes_config`, `oracle_install_version_gi` |*one of the two* |`[]` |Used when `autoupgrade_download_use_oracle_sw_patches: true` (default) in addition to `autoupgrade_download_patches`. The play fails with "Nothing to download", when both lists are empty. See <<Additional patches>>.
+|`autoupgrade_download_dir` |no |`oracle_sw_source_local` |Directory for the downloaded patches (`global.download_folder`).
+|`autoupgrade_download_gold_image*` |no |see README |Gold Images, see <<Gold Image>>.
+4+|_Internet / proxy_
+|`http_proxy`, `https_proxy`, `no_proxy` |only behind a proxy |empty |Proxy for `get_url`, AutoUpgrade and the check of the connection. See <<Proxy>>.
+|`autoupgrade_proxy_username`, `autoupgrade_proxy_password` |no |empty |Proxy credentials.
+|=======================
+
+`oracle_user` must be defined (default `oracle` from `orahost_meta`), but the user is not used on the controller.
+
+NOTE: The role `autoupgrade` reads only `mos_username` and `mos_password`. `mos_login` is used by the role `orasw_download_patches`, not by `autoupgrade`.
+
+.group_vars/all/autoupgrade.yml: minimal setup for the download of patches on the Ansible controller
+[source,yaml]
+----
+oracle_sw_source_local: /srv/orasw       # exists on the controller, writable for the user of Ansible
+autoupgrade_download_latest: true        # jar is downloaded into oracle_sw_source_local first
+
+mos_username: "{{ lookup('ansible.builtin.env', 'MOS_USERNAME') }}"
+mos_password: "{{ lookup('ansible.builtin.env', 'MOS_PASSWORD') }}"   # or Ansible Vault
+
+autoupgrade_download_patches:
+  - target_version: 19
+    patch: RU,OPATCH,OJVM,DPBP
+
+# only behind a proxy
+# https_proxy: http://proxy.example.com:3128
+# http_proxy: http://proxy.example.com:3128
+# no_proxy: localhost,.example.com
+----
+
+.Run it
+----
+ansible-playbook -i inventory/ -e hostgroup=<group> playbooks/autoupgrade_download_patches.yml
+----
+
+`hostgroup` defaults to `all`. The playbook imports the task file `download_patches.yml` of the role, which includes `install.yml`,
+the check of the connection and `keystore.yml`.
+A playbook calling the task files with `tasks_from` is shown in <<Task files>>.
+The link:../../example/beginner/ansible/inventory/group_vars/all/mos_login.yml[example `beginner`] contains the credentials from the environment
+(the examples `beginner`, `dataguard` and `restart` use `autoupgrade_run_local: false`, see use case c).
+
+.Checklist for the Ansible controller
+. Java runs for the user executing AutoUpgrade (`java -version`, or `autoupgrade_local_java_home`).
+  The role checks only that Java starts. The supported Java versions are defined by the AutoUpgrade release.
+. Python module `pexpect` for the Python interpreter of Ansible (`install.yml` checks it, the role does not install it).
+. `autoupgrade_local_home` and `autoupgrade_download_dir` are created by the role. They must be creatable and writable.
+  `oracle_sw_source_local` (or the directory of `autoupgrade_jar_filesource`) must exist for `autoupgrade_download_latest`, because `get_url` does not create it.
+. My Oracle Support account with the right to download the patches.
+. Access to `login-ext.identity.oraclecloud.com`, `transport.oracle.com`, `updates.oracle.com` and `aru-akam.oracle.com` (`autoupgrade_proxy_check_urls`),
+  with `autoupgrade_download_latest` also to `download.oracle.com` (`autoupgrade_jar_url`), direct or through the proxy.
+
+==== Use case b: controller with inventory name or other OS user
+
+Additionally to the variables of use case a (the example below only shows the additional ones).
+The controller must exist in the inventory under the name `autoupgrade_local_host`. The Ansible connection user needs the right
+(e.g. `sudo`) to become `autoupgrade_local_become_user`, and this user must exist on the controller.
+
+.Variables
+[options="header,footer"]
+|=======================
+|Variable |Required |Default |Purpose
+|`autoupgrade_local_host` |when the controller is in the inventory under its real name |`localhost` |Inventory name of the Ansible controller. All local tasks are delegated to it, so its `host_vars` apply.
+|`autoupgrade_local_become_user` |only for another OS user |empty |OS user for AutoUpgrade on the controller. `ansible_become_user` in the `host_vars` of `autoupgrade_local_host` is used when empty.
+|`autoupgrade_local_home` |recommended |`autoupgrade` in the home of the become user |The home of the become user is read with `getent` on `autoupgrade_local_host` (Linux). The user must exist.
+|=======================
+
+.group_vars/all/autoupgrade.yml
+[source,yaml]
+----
+autoupgrade_local_host: controller01.example.com   # inventory name of the Ansible controller
+autoupgrade_local_become_user: oracle              # AutoUpgrade runs as this user on the controller
+oracle_sw_source_local: /srv/orasw                 # must be readable (jar) and writable (download) for this user
+----
+
+The details, the checks of the `host_vars` (`ansible_become`, `ansible_become_user`) and the requirements are described in
+<<Controller with inventory name or other OS user>>.
+Without a become user the same applies as in use case a. The checklist applies to the become user.
+
+==== Use case c: execution on the database servers
+
+[options="header,footer"]
+|=======================
+|Variable |Required |Default |Purpose
+|`autoupgrade_run_local: false` |*yes* |`true` |Execution on the target hosts as `oracle_user`. Per play: `-e autoupgrade_run_local=false`.
+|`oracle_user`, `oracle_group`, `oracle_base` |no |`oracle`, `oinstall`, `/u01/app/oracle` |The user must exist (`assert.yml`, playbook `os`). `oracle_base` and `oracle_base/cfgtoollogs` are created by `install.yml` (only with `autoupgrade_run_local: false`).
+|`autoupgrade_home` |no |`oracle_base/product/autoupgrade` |Directory for `autoupgrade.jar` and the config files. Logs: `autoupgrade_log_dir` (`oracle_base/cfgtoollogs/autoupgrade`).
+|`autoupgrade_java_home` |no |empty: `java` from `PATH` |`JAVA_HOME` on the target host, e.g. the JDK of an `ORACLE_HOME`. The upgrade of PDBs uses the JDK of the target `ORACLE_HOME`, when it is empty.
+|`oracle_sw_copy`, `oracle_sw_source_local`, `oracle_stage_remote` |depends on the media |`oracle_sw_copy`: `not install_from_nfs` (`orasw_meta_internal`), `oracle_sw_source_local`: `/tmp` |Source of `autoupgrade.jar`: with `oracle_sw_copy: true` copied from `oracle_sw_source_local` of the controller (`is_sw_source_local: true`) or downloaded from `oracle_sw_source_www` / `autoupgrade_jar_filesource` (`is_sw_source_local: false`). With `oracle_sw_copy: false` copied on the target host from `oracle_stage_remote` (or `autoupgrade_jar_filesource`).
+|`mos_username`, `mos_password` |only for the download of patches |none |See use case a. `pexpect` is needed on the target host for the keystore.
+|=======================
+
+.group_vars/dbservers/autoupgrade.yml: installation of AutoUpgrade on the database servers
+[source,yaml]
+----
+autoupgrade_run_local: false
+oracle_user: oracle
+oracle_base: /u01/app/oracle
+autoupgrade_java_home: /u01/app/oracle/product/19/db1/jdk   # or java from PATH
+oracle_sw_copy: true                                        # jar is copied from oracle_sw_source_local of the controller
+oracle_sw_source_local: /srv/orasw
+----
+
+`autoupgrade.jar` must exist in `oracle_sw_source_local` (`/srv/orasw/autoupgrade.jar`), or set `autoupgrade_download_latest: true`.
+
+.Install AutoUpgrade on the database servers
+----
+ansible-playbook -i inventory/ -e hostgroup=dbservers playbooks/autoupgrade_install.yml
+----
+
+See the link:../../example/beginner/ansible/playbooks/autoupgrade.yml[example `beginner`] (Java and `pexpect` are installed there before the role is called)
+and link:autoupgrade_upgrade.adoc[Upgrade of PDBs with AutoUpgrade] for the upgrade.
+
 === Task files
 
 IMPORTANT: The role has no `tasks/main.yml`. +
@@ -205,12 +356,37 @@ The switch is valid for all task files.
 [options="header,footer"]
 |=======================
 |`autoupgrade_run_local` |Executed on |Directory |Java
-|`true` (default) | Ansible controller, `run_once`, no `become` | `autoupgrade_local_home` | `autoupgrade_local_java_home`
+|`true` (default) | Ansible controller (`autoupgrade_local_host`), `run_once`, `become` with `autoupgrade_local_become_user` or `ansible_become` in the host_vars of `autoupgrade_local_host` | `autoupgrade_local_home` | `autoupgrade_local_java_home`
 |`false` | target host as `oracle_user` | `autoupgrade_home` | `autoupgrade_java_home`
 |=======================
 
 IMPORTANT: AutoUpgrade is executed on the Ansible controller by default. +
 Set `autoupgrade_run_local: false` for the execution on the database servers, e.g. for the installation on the database servers.
+
+==== Controller with inventory name or other OS user
+
+All tasks on the Ansible controller are delegated to `autoupgrade_local_host` (default `localhost`).
+Use this variable when the controller is part of the inventory with its real hostname and nothing can be
+configured for `localhost`. The `host_vars` of this host (`ansible_connection`, `ansible_user`,
+`ansible_become_*`, `ansible_python_interpreter`, ...) are applied.
+
+`autoupgrade_local_become_user` runs all tasks on the controller with `become: true` and
+`become_user: <user>`. Without it, no `become` is used by the role. +
+`ansible_become` and `ansible_become_user` in the host_vars of `autoupgrade_local_host` are honoured, because connection variables
+override the task keywords: `ansible_become_user` is used when `autoupgrade_local_become_user` is empty. +
+The role fails before the first task on the controller when `ansible_become` is active without any user (AutoUpgrade would run as root)
+or when `autoupgrade_local_become_user` differs from `ansible_become_user` / conflicts with `ansible_become: false` in the host_vars.
+The check is part of all task files with tasks on the controller (`install.yml`, `keystore.yml`, `download_patches.yml`, `assert.yml`, `proxy_check.yml`). +
+When the effective become user equals the connection user, Ansible does not escalate (unless `become_allow_same_user` is set). +
+With the become user, `autoupgrade_local_home` defaults to `autoupgrade` in the home directory of that user
+on `autoupgrade_local_host` (the user must exist, otherwise the role fails; `getent` requires a Linux controller). Without it, `$HOME` of the Ansible user is used.
+Set `autoupgrade_local_home` to use another directory.
+
+See <<Use case b: controller with inventory name or other OS user>> for a group_vars example.
+
+IMPORTANT: `autoupgrade_local_host` must be the Ansible controller itself. The software repository
+(`oracle_sw_source_local`, `autoupgrade_jar_filesource`) is read on the controller and `copy` sources
+are resolved on the controller. The become user must be able to read it.
 
 .Install AutoUpgrade on the database servers and download patches on the Ansible controller
 ----
@@ -261,7 +437,7 @@ The target depends on the location of the installation media:
 [options="header,footer"]
 |=======================
 |Installation media |Download on |Target
-|`oracle_sw_copy: true` or `autoupgrade_run_local: true` | Ansible controller, `run_once`, no `become`. Requires `is_sw_source_local: true`. | `autoupgrade_jar_filesource` or `oracle_sw_source_local`/`autoupgrade_jar`
+|`oracle_sw_copy: true` or `autoupgrade_run_local: true` | Ansible controller (`autoupgrade_local_host`), `run_once`, `become` with `autoupgrade_local_become_user` or `ansible_become` in the host_vars of `autoupgrade_local_host`. Requires `is_sw_source_local: true`. | `autoupgrade_jar_filesource` or `oracle_sw_source_local`/`autoupgrade_jar`
 |`oracle_sw_copy: false` | target host as `oracle_user` | `autoupgrade_jar_filesource` or `oracle_stage_remote`/`autoupgrade_jar`
 |=======================
 
