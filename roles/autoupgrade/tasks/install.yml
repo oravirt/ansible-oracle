@@ -3,13 +3,26 @@
 # on the host executing AutoUpgrade. pexpect is not installed by the role (package names differ between
 # distributions) => check it with a dummy command for a clean error message.
 # The upgrade of databases does not use the keystore console => _autoupgrade_check_pexpect: false
+- name: autoupgrade | Check become settings on Ansible controller
+  ansible.builtin.include_tasks: local_check.yml
+  when:
+    - _autoupgrade_run_local | bool
+      or (oracle_sw_copy | bool and autoupgrade_download_latest | bool)
+
+- name: autoupgrade | Home of autoupgrade_local_become_user
+  ansible.builtin.include_tasks: local_home.yml
+  when:
+    - _autoupgrade_run_local | bool
+    - _autoupgrade_local_become
+    - _autoupgrade_local_become_user_home is not defined
+
 - name: autoupgrade | Check Python module pexpect
   ansible.builtin.expect:
     command: "true"
     responses:
       "unused": "unused"
   become: "{{ _autoupgrade_become }}"
-  become_user: "{{ oracle_user }}"
+  become_user: "{{ _autoupgrade_become_user }}"
   delegate_to: "{{ _autoupgrade_delegate_to }}"
   run_once: "{{ _autoupgrade_run_local | bool }}"
   register: _autoupgrade_pexpect_res
@@ -83,8 +96,9 @@
     - not _autoupgrade_run_local | bool
 
 - name: autoupgrade | Download latest version into software repository on Ansible controller
-  become: false
-  delegate_to: localhost
+  become: "{{ _autoupgrade_local_become }}"
+  become_user: "{{ _autoupgrade_local_become_user }}"
+  delegate_to: "{{ autoupgrade_local_host }}"
   run_once: true
   when:
     - autoupgrade_download_latest | bool
@@ -126,7 +140,7 @@
 
 - name: autoupgrade | Install
   become: "{{ _autoupgrade_become }}"
-  become_user: "{{ oracle_user }}"
+  become_user: "{{ _autoupgrade_become_user }}"
   delegate_to: "{{ _autoupgrade_delegate_to }}"
   run_once: "{{ _autoupgrade_run_local | bool }}"
   block:

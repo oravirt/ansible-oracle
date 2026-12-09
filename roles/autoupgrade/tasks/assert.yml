@@ -1,4 +1,9 @@
 ---
+- name: autoupgrade | Check become settings on Ansible controller
+  ansible.builtin.include_tasks: local_check.yml
+  when:
+    - _autoupgrade_run_local | bool
+
 - name: autoupgrade | Assert variables
   ansible.builtin.assert:
     quiet: true
@@ -45,7 +50,7 @@
 - name: autoupgrade | Check Java
   ansible.builtin.command: "{{ _autoupgrade_java }} -version"
   become: "{{ _autoupgrade_become }}"
-  become_user: "{{ oracle_user }}"
+  become_user: "{{ _autoupgrade_become_user }}"
   delegate_to: "{{ _autoupgrade_delegate_to }}"
   run_once: "{{ _autoupgrade_run_local | bool }}"
   register: _autoupgrade_java_res

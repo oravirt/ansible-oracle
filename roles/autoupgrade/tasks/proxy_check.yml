@@ -9,6 +9,11 @@
 #
 # Any HTTP response of the target counts as success (status > 0).
 # status -1 => no connection: the cause is explained by _autoupgrade_proxy_check_failures.
+- name: autoupgrade | Check become settings on Ansible controller
+  ansible.builtin.include_tasks: local_check.yml
+  when:
+    - _autoupgrade_proxy_check_controller | default(false) | bool or _autoupgrade_run_local | bool
+
 - name: proxy_check | Check connection to Oracle
   ansible.builtin.uri:
     url: "{{ aupu }}"
@@ -17,9 +22,9 @@
     timeout: "{{ autoupgrade_proxy_check_timeout }}"
     use_proxy: true
   environment: "{{ _autoupgrade_proxy_env }}"
-  become: "{{ (_autoupgrade_proxy_check_controller | default(false) | bool) | ternary(false, _autoupgrade_become) }}"
-  become_user: "{{ oracle_user }}"
-  delegate_to: "{{ (_autoupgrade_proxy_check_controller | default(false) | bool) | ternary('localhost', _autoupgrade_delegate_to) }}"
+  become: "{{ (_autoupgrade_proxy_check_controller | default(false) | bool) | ternary(_autoupgrade_local_become, _autoupgrade_become) }}"
+  become_user: "{{ (_autoupgrade_proxy_check_controller | default(false) | bool) | ternary(_autoupgrade_local_become_user, _autoupgrade_become_user) }}"
+  delegate_to: "{{ (_autoupgrade_proxy_check_controller | default(false) | bool) | ternary(autoupgrade_local_host, _autoupgrade_delegate_to) }}"
   run_once: "{{ _autoupgrade_proxy_check_controller | default(false) | bool or _autoupgrade_run_local | bool }}"
   loop: "{{ _autoupgrade_proxy_check_url_list | default(autoupgrade_proxy_check_urls) }}"
   loop_control:

@@ -1,6 +1,12 @@
 ---
-# Execution on the Ansible controller (delegate_to localhost, run_once, no become)
+# Execution on the Ansible controller (delegate_to autoupgrade_local_host, run_once,
+# become only with autoupgrade_local_become_user)
 _autoupgrade_run_local: "{{ autoupgrade_run_local | bool }}"
+
+# default home for autoupgrade_local_home: home of autoupgrade_local_become_user on
+# autoupgrade_local_host (fact from local_home.yml), otherwise HOME of the Ansible user
+_autoupgrade_local_user_home: >-
+  {{ _autoupgrade_local_become_user_home | default(lookup('ansible.builtin.env', 'HOME'), true) }}
 
 _autoupgrade_home: >-
   {{ _autoupgrade_run_local | bool | ternary(autoupgrade_local_home, autoupgrade_home) }}
@@ -70,11 +76,29 @@ _autoupgrade_java: >-
   {{ (_autoupgrade_java_home | length > 0)
      | ternary(_autoupgrade_java_home + '/bin/java', 'java') }}
 
-# local execution: delegate to controller, run once, no become
-_autoupgrade_delegate_to: >-
-  {{ _autoupgrade_run_local | bool | ternary('localhost', inventory_hostname) }}
+# Tasks on the Ansible controller (local execution, jar download, proxy check on the controller):
+# delegated to autoupgrade_local_host, become only with autoupgrade_local_become_user
+# The connection variables ansible_become/ansible_become_user in the host_vars of autoupgrade_local_host
+# override the task keywords become/become_user => they are part of the effective settings.
+# The implicit localhost may be missing in hostvars => default({}).
+_autoupgrade_local_hostvars: "{{ hostvars[autoupgrade_local_host] | default({}) }}"
+_autoupgrade_local_become_user: >-
+  {{ autoupgrade_local_become_user | default('', true)
+     | default(_autoupgrade_local_hostvars.ansible_become_user | default('', true), true) }}
+_autoupgrade_local_become: >-
+  {{ (_autoupgrade_local_become_user | length > 0)
+     or (_autoupgrade_local_hostvars.ansible_become | default(false) | bool) }}
 
-_autoupgrade_become: "{{ not (_autoupgrade_run_local | bool) }}"
+# local execution: delegate to controller, run once
+# remote execution: target host, become oracle_user
+_autoupgrade_delegate_to: >-
+  {{ _autoupgrade_run_local | bool | ternary(autoupgrade_local_host, inventory_hostname) }}
+
+_autoupgrade_become: >-
+  {{ _autoupgrade_run_local | bool | ternary(_autoupgrade_local_become, true) }}
+
+_autoupgrade_become_user: >-
+  {{ _autoupgrade_run_local | bool | ternary(_autoupgrade_local_become_user, oracle_user) }}
 
 # oracle_sw_patches usable for AutoUpgrade: database patches for the platform
 # (e.g. p36582781_190000_Linux-x86-64.zip) with a supported release in 'version'.
