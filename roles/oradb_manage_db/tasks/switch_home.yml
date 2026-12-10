@@ -47,6 +47,10 @@
       when:
         - not _oradb_manage_db_switch_gi | bool
 
+    # The reading tasks run in check mode as well (check_mode: false, read-only):
+    # they decide about the switch => a pending switch is visible in check mode
+    # (changed: flag file, ORACLE_HOME in /etc/oratab, ...)
+    #
     # srvctl of the new ORACLE_HOME: srvctl config works for all ORACLE_HOMEs of the same release
     # A database which is not registered (e.g. not created yet) => rc != 0 => no switch
     - name: switch_home | Read configuration of database from Oracle Restart
@@ -62,6 +66,7 @@
       become_user: "{{ oracle_user }}"
       register: _oradb_manage_db_switch_srvctl
       changed_when: false
+      check_mode: false
       failed_when: false
       when:
         - _oradb_manage_db_switch_gi | bool
@@ -80,6 +85,7 @@
       become_user: "{{ oracle_user }}"
       register: _oradb_manage_db_switch_status
       changed_when: false
+      check_mode: false
       failed_when: false
       when:
         - _oradb_manage_db_switch_seha | bool
@@ -101,6 +107,7 @@
       become_user: root
       register: _oradb_manage_db_switch_running
       changed_when: false
+      check_mode: false
 
     - name: switch_home | Check flag file for incomplete switch
       ansible.builtin.stat:
@@ -150,6 +157,7 @@
         - "{{ _oradb_manage_db_switch_new_home }}"
       register: _oradb_manage_db_switch_release
       changed_when: false
+      check_mode: false
       failed_when: false
       when:
         - _oradb_manage_db_switch_needs_switch | bool
@@ -194,6 +202,11 @@
             - "{{ _oradb_manage_db_switch_new_home }}"
           register: _oradb_manage_db_switch_orabaseconfig
           changed_when: false
+          check_mode: false
+          # check mode: the new ORACLE_HOME may not be installed yet (assert above reports it)
+          failed_when:
+            - _oradb_manage_db_switch_orabaseconfig.rc | default(0) != 0
+            - not ansible_check_mode
 
         - name: switch_home | Stop database from old ORACLE_HOME
           ansible.builtin.shell: |
@@ -370,8 +383,11 @@
       failed_when: >-
         _oradb_manage_db_switch_status_new.rc != 0
         or (_oradb_manage_db_switch_status_new.stdout | regex_findall('is running on node ([^ ]+)') | length) != 1
+      # check mode: the Start of the database is skipped => the instance is not running
+      # from the new ORACLE_HOME (datapatch is not executed in check mode either)
       when:
         - _oradb_manage_db_switch_seha | bool
+        - not ansible_check_mode
 
     - name: switch_home | Execute datapatch
       opitzconsulting.ansible_oracle.oracle_datapatch:
@@ -389,7 +405,7 @@
       environment: "{{ _oradb_manage_db_switch_env_new }}"
       delegate_to: >-
         {{ (_oradb_manage_db_switch_status_new.stdout | regex_findall('is running on node ([^ ]+)') | first)
-           if _oradb_manage_db_switch_seha | bool else inventory_hostname }}
+           if _oradb_manage_db_switch_seha | bool and not ansible_check_mode else inventory_hostname }}
       register: _oradb_manage_db_switch_datapatch
       # standby database: SQL changes are applied with Redo Apply from the primary database
       when:
