@@ -86,7 +86,7 @@
     executable: /bin/bash
   loop: "{{ hostvars[_primary_node]['_loop_devices']['results'] }}"
   loop_control:
-    label: "{{ item.item.device }} ({{ item.stdout }})"
+    label: "{{ item.item.device }} ({{ item.stdout | default('check mode', true) }})"
   register: _asm_dev_nodes
   changed_when: "'created' in _asm_dev_nodes.stdout"
 
@@ -100,3 +100,5 @@
   loop: "{{ _asm_disks }}"
   loop_control:
     label: "{{ item.device }}"
+  # check mode: the device nodes may be missing (mknod is skipped) => file would fail
+  when: not ansible_check_mode

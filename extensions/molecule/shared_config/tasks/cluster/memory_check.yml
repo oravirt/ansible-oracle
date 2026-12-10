@@ -13,12 +13,14 @@
     argv: [awk, '/^MemAvailable:/ {print int($2 / 1024)}', /proc/meminfo]
   register: _mem_available
   changed_when: false
+  check_mode: false
 
 - name: memory_check | Running containers of this scenario
   ansible.builtin.command:
     argv: [docker, ps, --format, '{% raw %}{{.Names}}{% endraw %}']
   register: _docker_ps
   changed_when: false
+  check_mode: false
 
 # MemUsage: '4.295GiB / 31.31GiB' => MB of the 1st value
 - name: memory_check | Memory used by running containers of this scenario
@@ -35,6 +37,7 @@
     _running: "{{ _docker_ps.stdout_lines | intersect(groups[molecule_cluster_group]) }}"
   register: _mem_containers
   changed_when: false
+  check_mode: false
   when: _running | length > 0
 
 - name: memory_check | Assert free memory for Grid Infrastructure
