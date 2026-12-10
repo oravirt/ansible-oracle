@@ -15,6 +15,7 @@
   register: _ahf_version_res
   changed_when: false
   failed_when: false
+  check_mode: false  # read-only, the result decides about installation/upgrade
   when: _ahf_bin_stat.stat.exists
 
 - name: install | Set installed version
@@ -88,8 +89,21 @@
                        or _ahf_installed_version | length == 0
                        or _ahf_media_version is version(_ahf_installed_version, '>')))) }}
 
+# Check mode: the media is not transferred/extracted => the following steps (unarchive, find
+# ahf_setup, signature, setup) cannot work and are skipped.
+- name: install | Info about installation in check mode
+  ansible.builtin.debug:
+    msg: >-
+      AHF would be {{ 'upgraded to ' ~ _ahf_media_version if _ahf_installed | bool else 'installed' }}
+      (media: {{ _ahf_archive }}). Not executed in check mode.
+  when:
+    - ansible_check_mode
+    - _ahf_need_media | bool
+
 - name: install | Install or upgrade AHF
-  when: _ahf_need_media | bool
+  when:
+    - not ansible_check_mode
+    - _ahf_need_media | bool
   vars:
     _ahf_archive_path: >-
       {{ (oracle_stage_remote + '/' + _ahf_archive) if _ahf_media_source == 'remote'

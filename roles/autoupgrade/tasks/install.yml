@@ -28,6 +28,7 @@
   register: _autoupgrade_pexpect_res
   changed_when: false
   failed_when: false
+  check_mode: false  # expect does not support check mode
   when:
     - _autoupgrade_check_pexpect | default(true) | bool
 
@@ -191,12 +192,20 @@
         - not oracle_sw_copy | bool
         - not _autoupgrade_run_local | bool
 
+    - name: autoupgrade | Check if jar exists
+      ansible.builtin.stat:
+        path: "{{ _autoupgrade_jar_path }}"
+      register: _autoupgrade_jar_stat
+
+    # In check mode the jar does not exist on fresh hosts (get_url/copy do not write)
     - name: autoupgrade | Get version
       ansible.builtin.command: >-
         {{ _autoupgrade_java }}{{ _autoupgrade_java_opts }} -jar {{ _autoupgrade_jar_path }} -version
       register: _autoupgrade_version_res
       changed_when: false
+      check_mode: false  # -version is read-only
+      when: _autoupgrade_jar_stat.stat.exists | bool
 
     - name: autoupgrade | Show version
       ansible.builtin.debug:
-        var: _autoupgrade_version_res.stdout_lines
+        var: _autoupgrade_version_res.stdout_lines | default([])

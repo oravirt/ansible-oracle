@@ -122,7 +122,7 @@
       msg: "facts: {{ (_f | to_json)[:400] }}"
     mt_expect: ok
 
-# documented: in check mode no facts are returned
+# check mode is read-only and returns the same facts as normal mode
 - name: oracle_facts | check mode
   opitzconsulting.ansible_oracle.oracle_facts:
   check_mode: true
@@ -132,13 +132,13 @@
   ansible.builtin.include_tasks: _check.yml
   vars: {mt_id: oracle_facts.pdb.check_mode, mt_res: "{{ _res }}", mt_expect: ok}
 
-- name: oracle_facts | check check mode returns no facts
+- name: oracle_facts | check check mode returns facts
   ansible.builtin.include_tasks: _check.yml
   vars:
-    mt_id: oracle_facts.pdb.check_mode_no_facts
+    mt_id: oracle_facts.pdb.check_mode_facts
     mt_res:
       changed: false
-      failed: "{{ (_res.ansible_facts | default({})) | length > 0 }}"
+      failed: "{{ (_res.ansible_facts | default({})) | length == 0 }}"
       msg: "ansible_facts: {{ (_res.ansible_facts | default({}) | to_json)[:400] }}"
     mt_expect: ok
 

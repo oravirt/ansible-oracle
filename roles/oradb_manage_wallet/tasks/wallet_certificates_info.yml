@@ -4,12 +4,15 @@
     cmd: |
       set -eu
       "${ORACLE_HOME}/bin/orapki" wallet display -wallet "${wrl}" -complete -nologo
+    # wallet not yet created (e.g. in check mode): nothing to display, the task is skipped
+    removes: "{{ owc.path }}/ewallet.p12"
   become: true
   become_user: "{{ osc.owner | default(oracle_user) }}"
   environment:
     wrl: "{{ owc.path }}"
     ORACLE_HOME: "{{ _oracle_home_db }}"
   changed_when: false
+  check_mode: false  # read-only, the result is needed in check mode
   register: _wallet_content
 
 - name: wallet_certificates_info | Extract certificates info

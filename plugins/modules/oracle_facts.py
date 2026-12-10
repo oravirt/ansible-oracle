@@ -19,7 +19,8 @@ description:
     - The facts are stored as top level keys in C(ansible_facts), for example
       C(ansible_facts.database) or C(ansible_facts.parameter).
     - The module never changes anything (C(changed=false)).
-    - In check mode the module only connects to the database and returns no facts.
+    - The module is read-only and supports check mode. It returns the same facts
+      in check mode as in normal mode.
     - If neither O(user) nor O(password) is given, a connection with an Oracle wallet
       (C(/@<service_name>)) is used. Otherwise both must be set.
 version_added: "2.2.1"
@@ -108,14 +109,14 @@ EXAMPLES = '''
 RETURN = '''
 msg:
     description: Message of the module. Always an empty string.
-    returned: when not running in check mode
+    returned: always
     type: str
     sample: ""
 ansible_facts:
     description:
         - Facts about the database.
         - Column names are returned in uppercase as reported by the database.
-    returned: when not running in check mode
+    returned: always
     type: dict
     contains:
         version:
@@ -229,9 +230,6 @@ def main():
     conn = oracledb_connect(module, hostname, port, service_name, user, password, mode)
     if conn.version < "10.2":
         module.fail_json(msg="Database version must be 10gR2 or greater", changed=False)
-    #
-    if module.check_mode:
-        module.exit_json(changed=False)
     #
     facts = {'version': conn.version}
     # Execute PL/SQL to return some additional facts

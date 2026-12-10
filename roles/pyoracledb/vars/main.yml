@@ -17,6 +17,8 @@ _pyoracledb_wheel_dir: >-
   {{ (oracle_stage ~ '/pyoracledb') if _pyoracledb_copy_wheels | bool
      else pyoracledb_wheel_dir | default('') }}
 
+# trim the result: an empty string is needed, because the pip module reports "changed" in check mode
+# for every non-empty extra_args (even if it only contains blanks)
 _pyoracledb_pip_args: >-
-  {{ pyoracledb_extra_args | trim }}
-  {{ ('--no-index --find-links=' ~ _pyoracledb_wheel_dir) if pyoracledb_wheel_dir is defined else '' }}
+  {{ (pyoracledb_extra_args | trim ~ ' '
+      ~ (('--no-index --find-links=' ~ _pyoracledb_wheel_dir) if pyoracledb_wheel_dir is defined else '')) | trim }}
