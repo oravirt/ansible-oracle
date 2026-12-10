@@ -7,10 +7,21 @@
   ansible.builtin.include_tasks: install.yml
   when: ahf_state == 'present'
 
+# Check mode on a host without AHF: nothing to configure (AHF is not installed in check mode)
+- name: ahf | Info about configuration in check mode
+  ansible.builtin.debug:
+    msg: AHF is not installed, the configuration is not checked in check mode.
+  when:
+    - ahf_state == 'present'
+    - ansible_check_mode
+    - not _ahf_installed | bool
+
 # includes fleet_insights_client.yml
 - name: ahf | Configure AHF
   ansible.builtin.include_tasks: configure.yml
-  when: ahf_state == 'present'
+  when:
+    - ahf_state == 'present'
+    - not (ansible_check_mode and not _ahf_installed | bool)
 
 - name: ahf | Uninstall AHF
   ansible.builtin.include_tasks: uninstall.yml
