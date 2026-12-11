@@ -23,6 +23,30 @@ _autoupgrade_jar_source_remote: >-
 
 _autoupgrade_cfg_dir: "{{ _autoupgrade_home }}/cfg"
 
+# check mode on a fresh host: directories are not created => skip everything, that needs them.
+# _autoupgrade_cfg_dir_stat is registered by install.yml; not defined (yet) => not skipped
+_autoupgrade_check_mode_not_installed: >-
+  {{ ansible_check_mode and (_autoupgrade_cfg_dir_stat is defined)
+     and not (_autoupgrade_cfg_dir_stat.stat.exists | default(true)) }}
+
+# check mode: the AutoUpgrade run (analyze/fixups) did not happen => its result (rc, stdout, checklists,
+# the state stored from them) cannot be evaluated; an old checklist would be stale.
+# Only evaluated after the task 'Run AutoUpgrade in mode analyze/fixups' of upgrade_analyze_job.yml
+_autoupgrade_upgrade_analyze_not_run: "{{ ansible_check_mode and (_autoupgrade_upgrade_analyze is skipped) }}"
+
+# check mode: the deploy run is skipped explicitly (the command would only be skipped anyway) => the
+# following result tasks are consistent
+_autoupgrade_upgrade_deploy_not_run: "{{ ansible_check_mode }}"
+
+# check mode: the command 'Clear recovery data' is skipped, but would run in the real run.
+# Derived from the conditions of the task, not from its register: a skip by check mode and a skip
+# by 'when' look the same in the register (and the register may be stale from the previous job in the loop).
+# The recovery data are treated as cleared in check mode: the tasks based on the recovery data
+# (resume, assert no unfinished deploy) are skipped, the checks of the PDB states run.
+_autoupgrade_upgrade_clear_not_run: >-
+  {{ ansible_check_mode and (autoupgrade_upgrade_clear_recovery_data | bool)
+     and _autoupgrade_upgrade_recovery != 'none' }}
+
 # SHA256 of mos_password, when autoupgrade_keystore_password is empty
 _autoupgrade_keystore_password: >-
   {{ autoupgrade_keystore_password | default('', true)
