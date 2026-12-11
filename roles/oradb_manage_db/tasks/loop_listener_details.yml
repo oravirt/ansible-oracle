@@ -74,6 +74,8 @@
             LSNR_NAME: "{{ lsnrinst.listener_name }}"
           register: _oradb_manage_db_listener_running
           changed_when: false
+          # read-only: the result decides about the switch => visible in check mode
+          check_mode: false
 
         # The old ORACLE_HOME could be removed already, while the listener is still running
         # (/proc/<pid>/exe => '<ORACLE_HOME>/bin/tnslsnr (deleted)')
@@ -101,6 +103,17 @@
             LSNR_NAME: "{{ lsnrinst.listener_name }}"
           changed_when: true
           when:
+            - _oradb_manage_db_listener_running_home | length > 0
+            - _oradb_manage_db_listener_running_home != listener_home | regex_replace('/$', '')
+
+        # check mode: the shell tasks are skipped => hint for the pending switch
+        - name: listener | Listener would be switched to the new ORACLE_HOME (check mode)
+          ansible.builtin.debug:
+            msg:
+              - "Listener {{ lsnrinst.listener_name }} runs from {{ _oradb_manage_db_listener_running_home }}"
+              - "The listener would be stopped and started from {{ listener_home }}"
+          when:
+            - ansible_check_mode
             - _oradb_manage_db_listener_running_home | length > 0
             - _oradb_manage_db_listener_running_home != listener_home | regex_replace('/$', '')
 

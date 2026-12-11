@@ -28,6 +28,7 @@
   register: _autoupgrade_pexpect_res
   changed_when: false
   failed_when: false
+  check_mode: false  # expect does not support check mode
   when:
     - _autoupgrade_check_pexpect | default(true) | bool
 
@@ -120,6 +121,7 @@
         # always check for a newer file. changed only when file differs
         force: true
       environment: "{{ _autoupgrade_proxy_env }}"
+      register: _autoupgrade_download_controller
 
 - name: autoupgrade | Download latest on target host from {{ autoupgrade_jar_url }}
   ansible.builtin.get_url:
@@ -133,6 +135,7 @@
   environment: "{{ _autoupgrade_proxy_env }}"
   become: true
   become_user: "{{ oracle_user }}"
+  register: _autoupgrade_download_remote
   when:
     - autoupgrade_download_latest | bool
     - not oracle_sw_copy | bool
@@ -144,6 +147,25 @@
   delegate_to: "{{ _autoupgrade_delegate_to }}"
   run_once: "{{ _autoupgrade_run_local | bool }}"
   block:
+    # check mode: the directories are not created => templates/jar cannot be written on a fresh host.
+    # _autoupgrade_cfg_dir is below _autoupgrade_home => the existence of cfg implies the home.
+    # The registered result of a run_once task is available on all hosts
+    # (used by _autoupgrade_check_mode_not_installed).
+    - name: autoupgrade | Check if AutoUpgrade is installed
+      ansible.builtin.stat:
+        path: "{{ _autoupgrade_cfg_dir }}"
+        get_checksum: false
+      register: _autoupgrade_cfg_dir_stat
+      check_mode: false  # read-only query, the result is evaluated
+
+    - name: autoupgrade | AutoUpgrade is not installed in check mode
+      ansible.builtin.debug:
+        msg: >-
+          AutoUpgrade is not installed yet: installation, configuration and AutoUpgrade runs
+          are skipped in check mode.
+      when:
+        - _autoupgrade_check_mode_not_installed | bool
+
     - name: autoupgrade | Create directories
       ansible.builtin.file:
         path: "{{ aud }}"
@@ -166,6 +188,10 @@
       when:
         - is_sw_source_local | bool
         - oracle_sw_copy | bool or _autoupgrade_run_local | bool
+        # check mode: the download did not write the jar => nothing to copy
+        - not (ansible_check_mode and (_autoupgrade_download_controller | default({}) is changed))
+        # check mode: directories not created (fresh host) => no destination for the jar
+        - not _autoupgrade_check_mode_not_installed | bool
 
     - name: autoupgrade | Download from www {{ autoupgrade_jar }}
       ansible.builtin.get_url:
@@ -179,6 +205,8 @@
       when:
         - not is_sw_source_local | bool
         - oracle_sw_copy | bool or _autoupgrade_run_local | bool
+        # check mode: directories not created (fresh host) => no destination for the jar
+        - not _autoupgrade_check_mode_not_installed | bool
 
     - name: autoupgrade | Copy from remote stage {{ autoupgrade_jar }}
       ansible.builtin.copy:
@@ -190,13 +218,25 @@
       when:
         - not oracle_sw_copy | bool
         - not _autoupgrade_run_local | bool
+        # check mode: the download did not write the jar => nothing to copy
+        - not (ansible_check_mode and (_autoupgrade_download_remote | default({}) is changed))
+        # check mode: directories not created (fresh host) => no destination for the jar
+        - not _autoupgrade_check_mode_not_installed | bool
 
+    - name: autoupgrade | Check if jar exists
+      ansible.builtin.stat:
+        path: "{{ _autoupgrade_jar_path }}"
+      register: _autoupgrade_jar_stat
+
+    # In check mode the jar does not exist on fresh hosts (get_url/copy do not write)
     - name: autoupgrade | Get version
       ansible.builtin.command: >-
         {{ _autoupgrade_java }}{{ _autoupgrade_java_opts }} -jar {{ _autoupgrade_jar_path }} -version
       register: _autoupgrade_version_res
       changed_when: false
+      check_mode: false  # -version is read-only
+      when: _autoupgrade_jar_stat.stat.exists | bool
 
     - name: autoupgrade | Show version
       ansible.builtin.debug:
-        var: _autoupgrade_version_res.stdout_lines
+        var: _autoupgrade_version_res.stdout_lines | default([])

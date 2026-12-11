@@ -55,6 +55,9 @@
         src: download_patches.cfg.j2
         dest: "{{ _autoupgrade_download_cfg }}"
         mode: "0644"
+      when:
+        # check mode: cfg directory not created
+        - not _autoupgrade_check_mode_not_installed | bool
 
     - name: autoupgrade | Check keystore
       ansible.builtin.stat:
@@ -103,6 +106,8 @@
     - name: autoupgrade | Rename Gold Images
       when:
         - autoupgrade_download_gold_image_rename | bool
+        # check mode: AutoUpgrade did not download anything => no patches_info.json
+        - not (ansible_check_mode and _autoupgrade_download_res is skipped)
       block:
         - name: autoupgrade | Read patches_info.json
           ansible.builtin.slurp:

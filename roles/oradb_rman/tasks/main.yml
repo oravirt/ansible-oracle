@@ -199,6 +199,8 @@
       set -eu
       set -o pipefail
       echo "$stdin" | "{{ _oracle_home_db }}/bin/mkstore" -listCredential -nologo -wrl "{{ oradb_rman_wallet_loc }}"
+    # wallet not yet created (e.g. in check mode): nothing to list, the task is skipped
+    removes: "{{ oradb_rman_wallet_loc }}/ewallet.p12"
   become: true
   become_user: "{{ oracle_user }}"
   environment:
@@ -210,6 +212,7 @@
     - odb.rman_wallet | bool
     - not wallet_created.changed
   changed_when: false  # does not change anything in System
+  check_mode: false  # read-only, the result is used by the following tasks
   loop_control:
     loop_var: odb
     label: "oracle_db_name {{ odb.oracle_db_name | default('') }}"

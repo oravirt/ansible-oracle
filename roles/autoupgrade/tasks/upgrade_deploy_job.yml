@@ -30,6 +30,16 @@
       failed_when: false
       async: "{{ autoupgrade_upgrade_timeout }}"
       poll: "{{ autoupgrade_upgrade_poll }}"
+      # check mode: the deploy run is skipped (a command would be skipped anyway); skipping it explicitly
+      # keeps the following result tasks consistent
+      when:
+        - not ansible_check_mode
+
+    - name: upgrade_deploy_job | AutoUpgrade is not run in check mode
+      ansible.builtin.debug:
+        msg: AutoUpgrade deploy is not run in check mode.
+      when:
+        - _autoupgrade_upgrade_deploy_not_run | bool
 
     - name: upgrade_deploy_job | AutoUpgrade failed
       ansible.builtin.include_tasks: upgrade_error.yml
@@ -37,11 +47,15 @@
         _autoupgrade_upgrade_result: "{{ _autoupgrade_upgrade_deploy }}"
         _autoupgrade_upgrade_result_mode: deploy
       when:
+        # check mode: deploy did not run => no result to evaluate
+        - not _autoupgrade_upgrade_deploy_not_run | bool
         - _autoupgrade_upgrade_deploy.rc | default(1) != 0
 
     - name: upgrade_deploy_job | Show output of AutoUpgrade
       ansible.builtin.debug:
         var: _autoupgrade_upgrade_deploy.stdout_lines
+      when:
+        - not _autoupgrade_upgrade_deploy_not_run | bool
 
     - name: upgrade_deploy_job | Read PDBs from source and target CDB
       ansible.builtin.shell: |
@@ -71,7 +85,9 @@
         loop_var: aupcdb
       register: _autoupgrade_upgrade_query
       changed_when: false
+      check_mode: false  # read-only query, the result is evaluated
 
+    # check mode: this run did not deploy; the assert is not evaluated
     - name: upgrade_deploy_job | Assert PDBs in target CDB
       ansible.builtin.assert:
         quiet: true
@@ -90,6 +106,8 @@
           executed with oracle_pdbs in the source state during or after the upgrade? It creates a new, empty PDB.
           Open mode other than READ WRITE: check the logfiles in {{ _autoupgrade_upgrade_log_dir }}.
           Fix the problem and execute the deploy phase again - AutoUpgrade resumes the job.
+      when:
+        - not _autoupgrade_upgrade_deploy_not_run | bool
 
 
 - name: upgrade_deploy_job | Next steps

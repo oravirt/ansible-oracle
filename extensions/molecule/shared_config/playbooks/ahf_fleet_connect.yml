@@ -20,6 +20,7 @@
       register: _mol_network
       changed_when: false
       failed_when: false
+      check_mode: false  # read-only, the result is evaluated
 
     - name: Connect container to the network
       ansible.builtin.command:
@@ -28,7 +29,8 @@
       changed_when: true
       when:
         - _mol_network.rc == 0
-        - (_mol_network.stdout | from_json | default({}, true)).values() | map(attribute='Name')
+        - ((_mol_network.stdout | default('', true) | trim or '{}') | from_json | default({}, true)).values()
+          | map(attribute='Name')
           | select('equalto', inventory_hostname) | list | length == 0
 
 - name: Check AHF Fleet Insights
@@ -43,6 +45,7 @@
         timeout: 10
       register: _mol_ahffi_check
       failed_when: false
+      check_mode: false  # read-only GET, the result is evaluated
 
     - name: Read public certificate of AHF Fleet Insights
       ansible.builtin.command:
@@ -51,6 +54,7 @@
       register: _mol_ahffi_cert
       changed_when: false
       failed_when: false
+      check_mode: false  # read-only, the result is evaluated
 
     - name: Set availability of AHF Fleet Insights
       ansible.builtin.set_fact:
