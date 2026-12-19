@@ -71,10 +71,10 @@ tasks:
     internal: true
     dir: '{{.TASKFILE_DIR}}'
     vars:
-      # tag of the base image in docker/hugo/Dockerfile, e.g. 0.134.3-ext-ubuntu
+      # tag of the base image and version of Dart Sass in docker/hugo/Dockerfile, e.g. 0.172.4-ext-ubuntu-sass1.108.2
       # => a new version in the Dockerfile builds a new image automatically
       HUGO_IMAGE_TAG:
-        sh: sed -n 's/^FROM .*:\([^ ]*\).*/\1/p' '{{.TASKFILE_DIR}}/../docker/hugo/Dockerfile'
+        sh: echo "$(sed -n 's/^FROM .*:\([^ ]*\).*/\1/p' '{{.TASKFILE_DIR}}/../docker/hugo/Dockerfile')-sass$(sed -n 's/^ARG DART_SASS_VERSION=\(.*\)/\1/p' '{{.TASKFILE_DIR}}/../docker/hugo/Dockerfile')"
     env:
       HUGO_IMAGE_TAG: '{{.HUGO_IMAGE_TAG}}'
     cmds:

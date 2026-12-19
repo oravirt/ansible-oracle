@@ -140,6 +140,11 @@
       "allowedVersions": "<0.16.0"
     },
     {
+      "description": "Dart Sass 2.x removed @import and the global color functions, which Docsy 0.15 and Bootstrap 5.3 use (docker/hugo/Dockerfile): only 1.x until Docsy is migrated",
+      "matchPackageNames": ["sass/dart-sass"],
+      "allowedVersions": "<2"
+    },
+    {
       "description": "python-oracledb in role pyoracledb: renovate does not check requires_python",
       "matchPackageNames": ["oracledb"],
       "prBodyNotes": [
@@ -170,6 +175,14 @@
     }
   ],
   "customManagers": [
+    {
+      "description": "Dart Sass in docker/hugo/Dockerfile with a '# renovate: datasource=... depName=...' comment above ARG",
+      "customType": "regex",
+      "managerFilePatterns": ["/^docker/hugo/Dockerfile$/"],
+      "matchStrings": [
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)\\s*\\nARG\\s+[A-Z0-9_]+=(?<currentValue>[\\w.-]+)"
+      ]
+    },
     {
       "description": "Container images in molecule scenarios",
       "customType": "regex",

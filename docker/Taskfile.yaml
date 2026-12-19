@@ -151,7 +151,7 @@ tasks:
     env:
       # same tag as in website/Taskfile.yml
       HUGO_IMAGE_TAG:
-        sh: sed -n 's/^FROM .*:\([^ ]*\).*/\1/p' '{{.TASKFILE_DIR}}/hugo/Dockerfile'
+        sh: echo "$(sed -n 's/^FROM .*:\([^ ]*\).*/\1/p' '{{.TASKFILE_DIR}}/hugo/Dockerfile')-sass$(sed -n 's/^ARG DART_SASS_VERSION=\(.*\)/\1/p' '{{.TASKFILE_DIR}}/hugo/Dockerfile')"
     cmds:
       - '{{.CONTAINER_CMD}} compose -f docker-compose.yaml build --pull'
 
