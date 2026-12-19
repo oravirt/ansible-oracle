@@ -41,12 +41,14 @@ set -o pipefail
 #   branch and watch it, when the tag <version> of ghcr.io/<gh user>/ansible-oracle-ee
 #   does not exist yet; the tag latest is set only for releases from master
 #   (only on GitHub, nothing is changed locally)
+# - with -u: rebuild the image of an existing release (e.g. for security fixes
+#   in ansible-core or the base image), see rebuild_ee
 #
 # Mode docs:
 # - update the website with tools/release/build_website.sh -m push, like the
 #   last step of mode release (no release branch needed)
 #
-# Usage: build_release.sh -m pr|release|galaxy|ee|docs [-b <branch>] [-t <tag>] [-n] [-i] [-r <owner/repo>]
+# Usage: build_release.sh -m pr|release|galaxy|ee|docs [-b <branch>] [-t <tag>] [-u] [-n] [-i] [-r <owner/repo>]
 #
 #   -m  pr: create the release pull request, release: create the draft release,
 #       galaxy: sync the fork and deploy the release to Ansible Galaxy,
@@ -54,6 +56,8 @@ set -o pipefail
 #       docs: update the website
 #   -b  base branch of the release pull request (only -m pr)
 #   -t  release tag for -m galaxy|ee, e.g. v4.17.1 (default: latest release)
+#   -u  rebuild the execution environment of the release as <version>-<revision>
+#       (only -m ee)
 #   -n  dry-run: show what would be done, nothing is changed locally or on GitHub
 #   -i  ignore changelog fragments without pull request reference
 #       (useful for tests against a fork)
@@ -79,14 +83,16 @@ registry="ghcr.io"
 # deploy function called by sync_fork: deploy_collection or deploy_ee
 deploy_fn=""
 ignore_fragments=false
+rebuild=false
 dry_run=false
 mode=""
 base=""
 release_tag=""
+release_commit=""
 pr_url=""
 
 function usage() {
-  echo "Usage: $0 -m pr|release|galaxy|ee|docs [-b <branch>] [-t <tag>] [-n] [-i] [-r <owner/repo>]"
+  echo "Usage: $0 -m pr|release|galaxy|ee|docs [-b <branch>] [-t <tag>] [-u] [-n] [-i] [-r <owner/repo>]"
   exit 2
 }
 
@@ -391,16 +397,19 @@ function release_branch() {
   done
 }
 
-# without --force: gh refuses the sync, when the branch of the fork has own commits
-function sync_fork() {
-  local fork commit release_br branch_commit fork_commit
+# fork of repo for the gh user, e.g. Rendanic/ansible-oracle
+function fork_repo() {
+  local fork
   fork="$(gh api user --jq '.login')/${repo#*/}"
-
   if [ "${fork,,}" = "${repo,,}" ] ; then
     echo "Fork ${fork} and source ${repo} are the same repository" >&2
     return 1
   fi
+  echo "${fork}"
+}
 
+# release_tag (-t or latest published release), release_version and release_commit
+function resolve_release() {
   if [ -z "${release_tag}" ] ; then
     # latest published release, drafts and pre-releases are ignored by GitHub
     release_tag=$(gh release view --repo "${repo}" --json tagName --jq '.tagName' 2>/dev/null || true)
@@ -410,8 +419,16 @@ function sync_fork() {
     fi
   fi
   release_version=${release_tag#v}
-  commit=$(gh api "repos/${repo}/commits/${release_tag}" --jq '.sha')
-  echo "Release ${release_tag} of ${repo}: ${commit:0:8}"
+  release_commit=$(gh api "repos/${repo}/commits/${release_tag}" --jq '.sha')
+  echo "Release ${release_tag} of ${repo}: ${release_commit:0:8}"
+}
+
+# without --force: gh refuses the sync, when the branch of the fork has own commits
+function sync_fork() {
+  local fork commit release_br branch_commit fork_commit
+  fork=$(fork_repo)
+  resolve_release
+  commit=${release_commit}
 
   read -r release_br branch_commit <<< "$(release_branch "${repo}" "${commit}")"
   if [ -z "${release_br}" ] ; then
@@ -536,7 +553,7 @@ function deploy_ee() {
   image="${image,,}/${ee_image}"
 
   if registry_has_tag "${image}" "${release_version}" ; then
-    echo "Tag ${release_version} of ${registry}/${image} already exists"
+    echo "Tag ${release_version} of ${registry}/${image} already exists (rebuild with -u)"
     return
   fi
   if [ "${deploy_branch}" = "${default_branch}" ] ; then
@@ -547,7 +564,48 @@ function deploy_ee() {
   run_workflow "${fork}" "${deploy_branch}" "${ee_workflow}" -f "latest=${latest}"
 }
 
-while getopts "b:im:nr:t:" opt ; do
+# $1: image without registry (<owner>/<name>), $2: version
+# next free revision for <version>-<revision>, 1 when there is no rebuild or no package
+function next_revision() {
+  local token tags
+  token=$(curl -s "https://${registry}/token?scope=repository:$1:pull" | jq -r '.token // empty')
+  if [ -z "${token}" ] ; then
+    echo 1
+    return
+  fi
+  if ! tags=$(curl -sf -H "Authorization: Bearer ${token}" "https://${registry}/v2/$1/tags/list?n=10000") ; then
+    echo "Cannot read the tags of ${registry}/$1" >&2
+    return 1
+  fi
+  jq -r --arg v "$2-" '[.tags[]? | select(startswith($v)) | ltrimstr($v)
+    | select(test("^[0-9]+$")) | tonumber] | (max // 0) + 1' <<< "${tags}"
+}
+
+# Rebuild of the execution environment of an existing release (-m ee -u)
+# - the collection comes from the release tag in repo, the execution environment
+#   definition (base image, ansible-core, Python modules) from master of the fork,
+#   so security fixes on master are used for old releases as well
+# - new tag <version>-<revision> (next free revision), the tag <version> is moved
+#   to the rebuild, latest is not changed
+# - the release does not need to be the last commit of a branch
+function rebuild_ee() {
+  local fork image revision
+  fork=$(fork_repo)
+  resolve_release
+  image="${fork%%/*}"
+  image="${image,,}/${ee_image}"
+
+  echo "Syncing ${default_branch} of ${fork} with ${repo} (execution environment definition)"
+  run gh repo sync "${fork}" --source "${repo}" --branch "${default_branch}"
+
+  revision=$(next_revision "${image}" "${release_version}")
+  echo "Rebuild of ${release_tag}: ${registry}/${image}:${release_version}-${revision}," \
+    "tag ${release_version} is moved, latest is not changed"
+  run_workflow "${fork}" "${default_branch}" "${ee_workflow}" -f latest=false \
+    -f "release=${release_tag}" -f "revision=${revision}" -f "repository=${repo}"
+}
+
+while getopts "b:im:nr:t:u" opt ; do
   case "${opt}" in
     b) base="${OPTARG}" ;;
     i) ignore_fragments=true ;;
@@ -555,11 +613,16 @@ while getopts "b:im:nr:t:" opt ; do
     n) dry_run=true ;;
     r) repo="${OPTARG}" ;;
     t) release_tag="${OPTARG}" ;;
+    u) rebuild=true ;;
     *) usage ;;
   esac
 done
 shift $((OPTIND - 1))
 [ $# -eq 0 ] || usage
+if [ "${rebuild}" = true ] && [ "${mode}" != ee ] ; then
+  echo "-u is only possible with -m ee" >&2
+  usage
+fi
 
 if [ "${mode}" = pr ] || [ "${mode}" = release ] ; then
   branch=$(git branch --show-current)
@@ -590,8 +653,12 @@ case "${mode}" in
     sync_fork
     ;;
   ee)
-    deploy_fn=deploy_ee
-    sync_fork
+    if [ "${rebuild}" = true ] ; then
+      rebuild_ee
+    else
+      deploy_fn=deploy_ee
+      sync_fork
+    fi
     ;;
   docs)
     update_website
