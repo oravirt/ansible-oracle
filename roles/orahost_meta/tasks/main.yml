@@ -8,6 +8,10 @@
 ### Determine kernel.panic according to Doc ID 2821641.1
 # kdump state cannot savely be retrieved from service_facts
 - name: Determine kernel.panic setting
+  # no systemd, e.g. the Ansible controller in a container (execution environment)
+  # running the download of AutoUpgrade with hostgroup=localhost
+  when:
+    - ansible_facts['service_mgr'] | default('systemd') == 'systemd'
   block:
     # as root: the meta roles are also used in plays without become (e.g. as oracle)
     - name: Get kdump state

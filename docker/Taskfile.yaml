@@ -1,9 +1,11 @@
 # Taskfile.yaml
 #
-# Build container images for ansible-oracle development.
+# Build container images for ansible-oracle: execution environment and development.
 #
 # Examples:
 #   task                       # list all tasks
+#   task ee:build              # build the execution environment (execution-environment.yml)
+#   task ee:build CONTAINER_CMD=podman
 #   task molecule:build        # build all supported molecule images
 #   task molecule:build:ol9    # build a single image
 #   task molecule:push         # push all supported molecule images
@@ -22,12 +24,49 @@ vars:
   # => bci-base <> SLES ...
   # => not all needed RPMs are available during installation
   MOLECULE_DISTROS_EXPERIMENTAL: sles15sp3 sles15sp4 sles15sp5
+  # Execution environment (doc/guides/container.adoc)
+  EE_IMAGE: '{{.EE_IMAGE | default "ansible-oracle-ee"}}'
+  EE_VERSION:
+    sh: "sed -n 's/^version: *//p' '{{.TASKFILE_DIR}}/../galaxy.yml'"
+  # default mounts of ee:shell
+  EE_PROJECT: '{{.EE_PROJECT | default .USER_WORKING_DIR}}'
+  EE_ORASW: '{{.EE_ORASW | default "/orasw"}}'
 
 tasks:
   default:
     cmds:
       - task --list
     silent: true
+
+  # ---------------------------------------------------------------- execution environment
+
+  ee:build:
+    desc: Build the execution environment {{.EE_IMAGE}} (execution-environment.yml), tags version of galaxy.yml and latest
+    dir: '{{.TASKFILE_DIR}}/..'
+    cmds:
+      - >-
+        ansible-builder build --container-runtime {{.CONTAINER_CMD}}
+        -t {{.EE_IMAGE}}:{{.EE_VERSION}} -t {{.EE_IMAGE}}:latest
+
+  ee:shell:
+    desc: 'Shell in the execution environment (EE_PROJECT => /ansible, EE_ORASW => /orasw)'
+    interactive: true
+    vars:
+      # uid of the caller => owner of the downloaded files, group 0 => writable HOME (/runner)
+      # rootless podman: keep-id maps the uid of the caller to the same uid in the container
+      USERNS: '{{if eq .CONTAINER_CMD "podman"}}--userns=keep-id {{end}}--user $(id -u):0'
+    preconditions:
+      - sh: test -d '{{.EE_PROJECT}}'
+        msg: 'EE_PROJECT {{.EE_PROJECT}} does not exist'
+      - sh: test -d '{{.EE_ORASW}}'
+        msg: 'EE_ORASW {{.EE_ORASW}} does not exist'
+    cmds:
+      - >-
+        {{.CONTAINER_CMD}} run --rm -it {{.USERNS}}
+        -v '{{.EE_PROJECT}}:/ansible:Z'
+        -v '{{.EE_ORASW}}:/orasw:Z'
+        -v ansible-oracle-autoupgrade:/runner/autoupgrade
+        {{.EE_IMAGE}}:latest bash
 
   # ---------------------------------------------------------------- molecule
 
