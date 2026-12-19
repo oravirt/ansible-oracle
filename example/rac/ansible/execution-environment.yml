@@ -1,1 +1,46 @@
-../../../execution-environment.yml
+---
+# Execution environment for this inventory project.
+# Same content as execution-environment.yml in the root of ansible-oracle, but standalone:
+# the collection is installed from Ansible Galaxy (requirements.yml) instead of the repository.
+#
+# Build in this directory with one of:
+#   ansible-builder build -t ansible-oracle-ee:latest
+#   ansible-navigator builder build --tag ansible-oracle-ee:latest
+# (python: requirements.txt is a symlink to requirements.txt in the root of ansible-oracle)
+#
+# Documentation: doc/guides/container.adoc
+version: 3
+
+images:
+  base_image:
+    name: container-registry.oracle.com/os/oraclelinux:9
+
+dependencies:
+  python_interpreter:
+    package_system: python3.11
+    python_path: /usr/bin/python3.11
+  ansible_core:
+    package_pip: ansible-core<2.18.0
+  ansible_runner:
+    package_pip: ansible-runner==2.4.0
+  system:
+    # Java: AutoUpgrade on the Ansible controller (autoupgrade_run_local: true)
+    - java-21-openjdk-headless [platform:rpm]
+    - openssh-clients [platform:rpm]
+    - sshpass [platform:rpm]
+    - iputils [platform:rpm]
+    - less [platform:rpm]
+    - unzip [platform:rpm]
+    - git-core [platform:rpm]
+  # python modules of the Ansible controller (pexpect, xmltodict, netaddr)
+  python: requirements.txt
+  galaxy: requirements.yml
+
+additional_build_steps:
+  append_final:
+    # see execution-environment.yml in the root of ansible-oracle
+    - >-
+      RUN mkdir -p /ansible /orasw /runner/autoupgrade
+      && chown 1000:0 /ansible /orasw /runner/autoupgrade
+      && chmod 0775 /ansible /orasw && chmod 0770 /runner/autoupgrade
+    - WORKDIR /ansible

@@ -282,6 +282,13 @@ collections:
 ansible-galaxy collection install --force -r requirements.yml && ansible-playbook -i inventory/hasfd -e hostgroup='all' playbooks/single-instance-asm.yml --limit '*19c*'
 ----
 
+==== Execution environment
+
+`execution-environment.yml` defines the container image for running ansible-oracle (not for development).
+The image contains the collection built from the current checkout.
+Build it with `task docker:ee:build` (or `ansible-builder build`, `ansible-navigator builder build`).
+See link:guides/container.adoc[ansible-oracle in a container].
+
 == Pull-Requests
 
 === Important Information
@@ -711,7 +718,7 @@ pip modules are checked against the python version, which installs the requireme
 Versions, which do not support this python version (`requires_python` on PyPI), are not proposed:
 
 * python 3.13: venvs from `shell.nix` (`requirements_dev_2.*.txt`, `requirements_doctor.txt`, `requirements_antsibull.txt`)
-* python 3.11: execution environment (`execution-environment.yml`) and `shell.nix` use `requirements_dev.txt`, the lowest version is used.
+* python 3.11: `shell.nix` uses `requirements_dev.txt`, the execution environment (`execution-environment.yml`) uses `tools/ee/requirements.txt`, the lowest version is used.
 
 Change the python version in `renovate.json`, when the python version in `shell.nix` or `execution-environment.yml` is changed.
 Dependencies between pip modules (e.g. a version of `ansible-lint` which needs a newer `ansible-core`) are not checked by renovate.
