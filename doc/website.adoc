@@ -119,7 +119,7 @@ Code blocks are highlighted by Prism (light theme), Chroma is disabled for Markd
 |File |Version |Updated by
 
 |`docker/hugo/Dockerfile`
-|hugo and asciidoctor (base image `floryn90/hugo`)
+|hugo and asciidoctor (base image `floryn90/hugo`), Dart Sass 1.x (`ARG DART_SASS_VERSION`, only versions below 2)
 |renovate
 
 |`website/hugo.yaml`
@@ -135,7 +135,7 @@ Code blocks are highlighted by Prism (light theme), Chroma is disabled for Markd
 |renovate
 |===
 
-The image of the hugo container is tagged with the tag of the base image, e.g. `rendanic/hugo:0.169.0-ext-ubuntu`.
+The image of the hugo container is tagged with the tag of the base image and the version of Dart Sass, e.g. `rendanic/hugo:0.172.4-ext-ubuntu-sass1.108.2`.
 A new version in the Dockerfile builds a new image automatically with the next `task build`.
 
 renovate updates only `website/go.mod` and `website/go.sum`.
@@ -162,6 +162,11 @@ Without it, `asciidoctor` does not find its gem in the base image.
 NOTE: Since hugo 0.170, the SCSS of Docsy is compiled with Dart Sass (`sass` in the base image), libsass was removed.
 `security.exec.allow` in `website/hugo.yaml` must contain `^sass$`.
 The deprecation warnings of Dart Sass come from Docsy and Bootstrap.
+
+NOTE: Dart Sass 2.x removed `@import` and the global color functions (`red()`, ...) which Docsy 0.15 and Bootstrap 5.3 still use
+(`Undefined operation "red(#0d6efd) > 0"`).
+`docker/hugo/Dockerfile` replaces the Dart Sass of the base image by the latest 1.x release and renovate proposes only versions below 2.
+Remove this when Docsy is migrated to a version that builds with Dart Sass 2.
 
 == Container Setup
 
