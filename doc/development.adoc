@@ -662,6 +662,30 @@ and pushes the image to `ghcr.io/<gh user>/ansible-oracle-ee` (login with `GITHU
   in the package settings (_Manage Actions access_), when the package was created outside of the workflow.
   A package created by the workflow is linked to the repository by the label `org.opencontainers.image.source`.
 
+===== Rebuild of an existing release (`-u`)
+
+When a security fix needs a new image for a release, which is already published (e.g. a new `ansible-core`, base image or Java),
+the image of the release can be rebuilt without a new release of the collection:
+
+. Change the execution environment definition on `master` (`execution-environment.yml`, `tools/ee/*`) with a normal Pull-Request.
+. Rebuild the image of the release:
++
+----
+task release:ee -- -u -t v5.3.0
+----
+
+* The collection comes from the release tag in `oravirt/ansible-oracle` (`-r`),
+  the execution environment definition from `master` of the fork (synced with upstream before).
+  So releases older than the execution environment definition (e.g. `v5.2.0`) can be built as well.
+* New tag `<version>-<revision>` with the next free revision (`5.3.0-1`, `5.3.0-2`, ...), an existing revision is never overwritten.
+* The tag `<version>` is moved to the rebuild, so `docker pull ...:5.3.0` gets the fixes.
+  The tag `latest` is not changed.
+* The release does not need to be the last commit of a branch, older releases from `master` and `release/<major>.x` are possible.
+* The smoke test of the workflow only checks, that the collection is installed.
+  Test an old release with a new major version of `ansible-core` before (`ansible-builder build` with the collection of the tag).
+
+The workflow can also be started manually in the fork on `master` with the inputs `release` (e.g. `v5.3.0`) and `revision`.
+
 ==== Tasks
 
 The modes are also available as tasks from the repository root.
@@ -695,6 +719,7 @@ Revert all changes in the working tree after the test.
 `-m pr|release|galaxy|ee|docs`:: Mode of the script, see above.
 `-b <branch>`:: Base branch of the Release-Pull-Request (only `-m pr`, default: from the version, see <<release-branches>>).
 `-t <tag>`:: Release for `-m galaxy` and `-m ee`, e.g. `v4.17.1` (default: latest published release).
+`-u`:: Rebuild the execution environment of the release as `<version>-<revision>` (only `-m ee`, see above).
 `-n`:: Dry-run: show the commands, which would change something locally or on GitHub, without executing them.
   `fix_fragments.py` runs with `--dry-run`.
 `-r <owner/repo>`:: GitHub repository for the Pull-Request, the release, the lookup of the fragment Pull-Requests and source of the fork sync (default: `oravirt/ansible-oracle`).
