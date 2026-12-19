@@ -1,0 +1,280 @@
+:toc:
+:toc-placement!:
+:toclevels: 3
+toc::[]
+
+:sectnums:
+:sectnumlevels: 3
+
+== ansible-oracle in a container (execution environment)
+
+ansible-oracle can run from a container image instead of a local installation of Ansible on the Ansible controller.
+The image is an https://ansible.readthedocs.io/projects/builder/[execution environment] built with `ansible-builder`.
+You can use it with `ansible-navigator` or with a plain `podman run` / `docker run`.
+
+The image contains:
+
+* ansible-core and ansible-runner (Python 3.11, Oracle Linux 9)
+* the collection `opitzconsulting.ansible_oracle`, built from the repository, and its dependencies from `galaxy.yml`
+* Java 21 for AutoUpgrade on the Ansible controller (`autoupgrade_run_local: true`)
+* the Python modules for the Ansible controller: `pexpect` (keystore of AutoUpgrade), `xmltodict`, `netaddr`, and `oracledb` in thin mode
+  (see link:db_modules_controller.adoc[Database modules on the Ansible controller])
+
+A prebuilt image of each release is available as `ghcr.io/rendanic/ansible-oracle-ee:<version>` (`latest`: newest release from `master`).
+You can also build it locally from the repository and push it to your own registry (see <<Own registry>>).
+
+NOTE: The image is for running ansible-oracle.
+The tools for development (`ansible-lint`, `molecule`, ...) are not included, see link:../development.adoc[How to develop].
+
+=== Prebuilt image
+
+[source,shell]
+----
+docker pull ghcr.io/rendanic/ansible-oracle-ee:5.3.0
+----
+
+Use `ghcr.io/rendanic/ansible-oracle-ee:<version>` instead of `ansible-oracle-ee:latest` in the examples below,
+and remove `pull.policy: never` from `ansible-navigator.yml`.
+The image is pushed after each release (`task release:ee`, see link:../development.adoc[How to develop]).
+
+=== Build the image
+
+Requirements: `podman` or `docker`, and `ansible-builder` (part of `tools/dev/requirements_dev.txt` and of the `nix-shell`).
+
+Run one of the following commands in the root of the repository.
+The definition is `execution-environment.yml`, and the build context is written to `context/` (ignored by git).
+
+[source,shell]
+----
+# tags: version of galaxy.yml and latest
+task docker:ee:build
+task docker:ee:build CONTAINER_CMD=podman
+
+# without task
+ansible-builder build -t ansible-oracle-ee:latest
+ansible-navigator builder build --tag ansible-oracle-ee:latest
+----
+
+`ansible-builder` uses `podman` by default.
+Add `--container-runtime docker` for docker.
+
+The collection in the image is built from your current checkout.
+Check out a release tag to get an image for a released version.
+
+==== Own registry
+
+`EE_IMAGE` sets the image name without the tag (default `ansible-oracle-ee`).
+The tag is the version from `galaxy.yml`, and `latest` is set in addition.
+
+[cols="1,2,1",options="header"]
+|===
+|Variable |Description |Default
+
+|`EE_IMAGE` |image name with registry and path, without tag |`ansible-oracle-ee`
+|`EE_VERSION` |tag of `ee:build` and `ee:push`, e.g. `5.3.0-1` for a rebuild of the same collection version |version from `galaxy.yml`
+|`EE_TAG` |tag of `ee:pull` and `ee:shell` |`latest`
+|`CONTAINER_CMD` |`docker` or `podman` |`docker`
+|===
+
+[source,shell]
+----
+# build machine: build and push <image>:<version> and <image>:latest
+docker login registry.example.com
+task docker:ee:build EE_IMAGE=registry.example.com/dba/ansible-oracle-ee
+task docker:ee:push  EE_IMAGE=registry.example.com/dba/ansible-oracle-ee
+
+# Ansible controller: pull a fixed version
+docker pull registry.example.com/dba/ansible-oracle-ee:5.3.0
+task docker:ee:pull EE_IMAGE=registry.example.com/dba/ansible-oracle-ee EE_TAG=5.3.0   # same, from the repository
+----
+
+Use the full image name in `docker run` and in `ansible-navigator.yml` (`execution-environment.image`).
+Remove `pull.policy: never` from `ansible-navigator.yml`, so that ansible-navigator can pull the image.
+Use a fixed version instead of `latest` on the controllers to get reproducible runs.
+
+The link:../../example/rac/ansible/execution-environment.yml[example `rac`] contains a standalone definition for an inventory project.
+It installs the collection from Ansible Galaxy (`requirements.yml`) instead of the repository.
+
+=== Mounts
+
+The container is started with the inventory project as the working directory.
+All files that must survive the container are mounted:
+
+[cols="2,1,3",options="header"]
+|===
+|Host |Container |Description
+
+|Inventory project (`ansible.cfg`, inventory, `group_vars`, own playbooks, vault files)
+|`/ansible`
+|mandatory, working directory of the container
+
+|Software repository / download directory
+|`/orasw`
+|mandatory for downloads, set `oracle_sw_source_local: /orasw` (the default of `autoupgrade_download_dir`)
+
+|Named volume, e.g. `ansible-oracle-autoupgrade`
+|`/runner/autoupgrade`
+|recommended: `autoupgrade_local_home` (`$HOME/autoupgrade`) with `autoupgrade.jar`, config files, logs and the keystore.
+Without the volume the keystore is created again in each run.
+
+|`$SSH_AUTH_SOCK`
+|`/ssh-agent`
+|only when the playbook connects to database servers
+|===
+
+The container runs as user `1000` with group `0`. `HOME` is `/runner`.
+To make the downloaded files belong to the caller, start the container with the uid of the caller:
+
+* docker: `--user $(id -u):0`
+* rootless podman: `--userns=keep-id --user $(id -u):0`
+
+Add `:Z` to the bind mounts on hosts with SELinux.
+
+=== Download of patches with AutoUpgrade
+
+The playbook `autoupgrade_download_patches.yml` runs AutoUpgrade on the Ansible controller, which is the container (use case a in link:autoupgrade.adoc[Oracle AutoUpgrade]).
+All variables of the role `autoupgrade` work as described there.
+
+==== Variant A: download only, without database servers
+
+The inventory contains only `localhost`.
+No SSH connection is needed.
+
+.inventory/hosts.yml
+[source,yaml]
+----
+---
+all:
+  hosts:
+    localhost:
+      ansible_connection: local
+      ansible_python_interpreter: /usr/bin/python3.11
+      # the play uses become, but the container has no sudo
+      ansible_become: false
+----
+
+.inventory/group_vars/all/autoupgrade.yml
+[source,yaml]
+----
+---
+oracle_sw_source_local: /orasw
+autoupgrade_download_latest: true
+
+mos_username: "{{ lookup('ansible.builtin.env', 'MOS_USERNAME') }}"
+mos_password: "{{ lookup('ansible.builtin.env', 'MOS_PASSWORD') }}"   # or Ansible Vault
+
+autoupgrade_download_patches:
+  - target_version: 19
+    patch: RU,OPATCH,OJVM,DPBP
+----
+
+.ansible.cfg
+[source,ini]
+----
+[defaults]
+inventory = inventory/hosts.yml
+----
+
+.Run the download (docker; with podman add `--userns=keep-id`)
+[source,shell]
+----
+docker volume create ansible-oracle-autoupgrade
+
+docker run --rm -it --user $(id -u):0 \
+  -v "$PWD":/ansible:Z \
+  -v /srv/orasw:/orasw:Z \
+  -v ansible-oracle-autoupgrade:/runner/autoupgrade \
+  -e MOS_USERNAME -e MOS_PASSWORD \
+  ansible-oracle-ee:latest \
+  ansible-playbook opitzconsulting.ansible_oracle.autoupgrade_download_patches -e hostgroup=localhost
+----
+
+`task docker:ee:shell EE_PROJECT=<inventory project> EE_ORASW=<download directory>` starts a shell with the same mounts.
+
+==== Variant B: inventory with database servers
+
+Use your existing inventory, e.g. to download the patches from `oracle_sw_patches` (`autoupgrade_download_use_oracle_sw_patches`).
+The playbook gathers facts on the database servers, so the container needs SSH access to them:
+
+[source,shell]
+----
+docker run --rm -it --user $(id -u):0 \
+  -v "$PWD":/ansible:Z \
+  -v /srv/orasw:/orasw:Z \
+  -v ansible-oracle-autoupgrade:/runner/autoupgrade \
+  -v "$SSH_AUTH_SOCK":/ssh-agent -e SSH_AUTH_SOCK=/ssh-agent \
+  -v "$HOME/.ssh/known_hosts":/runner/.ssh/known_hosts:ro \
+  ansible-oracle-ee:latest \
+  ansible-playbook opitzconsulting.ansible_oracle.autoupgrade_download_patches -e hostgroup=dbservers
+----
+
+The tasks of AutoUpgrade are delegated to `localhost`, which is the container.
+Do not set `ansible_become` for `localhost` in this variant, because `become` on the database servers is still needed.
+The role does not use `become` on `localhost` unless `autoupgrade_local_become_user` is set.
+
+==== Proxy
+
+The proxy variables of the role `autoupgrade` (`http_proxy`, `https_proxy`, `no_proxy`, `autoupgrade_proxy_username`, `autoupgrade_proxy_password`) work unchanged.
+For a proxy with TLS inspection, mount the truststore and set `autoupgrade_java_options`:
+
+[source,yaml]
+----
+autoupgrade_java_options:
+  - -Djavax.net.ssl.trustStore=/ansible/files/cacerts   # inside the mounted inventory project
+  - -Djavax.net.ssl.trustStorePassword=changeit
+----
+
+=== ansible-navigator
+
+`ansible-navigator` starts the image with the current directory as the project.
+Add the mounts in `ansible-navigator.yml`:
+
+[source,yaml]
+----
+---
+ansible-navigator:
+  execution-environment:
+    enabled: true
+    image: ansible-oracle-ee:latest
+    pull:
+      policy: never
+    volume-mounts:
+      - src: /srv/orasw
+        dest: /orasw
+        options: Z
+    environment-variables:
+      pass:
+        - MOS_USERNAME
+        - MOS_PASSWORD
+  mode: stdout
+----
+
+[source,shell]
+----
+ansible-navigator run opitzconsulting.ansible_oracle.autoupgrade_download_patches -e hostgroup=localhost
+----
+
+`ansible-navigator` mounts the project into the container under the same path as on the host, and it forwards the SSH agent automatically.
+Without a mount for `/runner/autoupgrade` (e.g. `src: /srv/autoupgrade`, writable for the caller) the keystore is lost after each run.
+
+=== Troubleshooting
+
+[cols="1,2",options="header"]
+|===
+|Problem |Solution
+
+|`sudo: command not found` in `Gathering Facts` of `localhost`
+|Set `ansible_become: false` for `localhost` (variant A).
+
+|`Permission denied` in `/orasw` or `/runner/autoupgrade`
+|Start with `--user $(id -u):0` (docker) or `--userns=keep-id --user $(id -u):0` (podman).
+Add `:Z` on hosts with SELinux.
+A named volume takes owner and mode from the image only when it is mounted for the first time. Remove an older volume and create it again.
+
+|`ansible-builder build` fails with `PermissionError` in `context/_build`
+|`context/` contains read-only files of an older build. Remove `context/`.
+
+|AutoUpgrade does not start with the Java of the image
+|The supported Java versions are defined by the AutoUpgrade release.
+Change `java-21-openjdk-headless` in `tools/ee/bindep.txt` and build again.
+|===

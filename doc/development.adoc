@@ -282,6 +282,13 @@ collections:
 ansible-galaxy collection install --force -r requirements.yml && ansible-playbook -i inventory/hasfd -e hostgroup='all' playbooks/single-instance-asm.yml --limit '*19c*'
 ----
 
+==== Execution environment
+
+`execution-environment.yml` defines the container image for running ansible-oracle (not for development).
+The image contains the collection built from the current checkout.
+Build it with `task docker:ee:build` (or `ansible-builder build`, `ansible-navigator builder build`).
+See link:guides/container.adoc[ansible-oracle in a container].
+
 == Pull-Requests
 
 === Important Information
@@ -408,10 +415,15 @@ task release:draft
 ----
 task release:galaxy
 ----
+. Push the execution environment to `ghcr.io/<gh user>/ansible-oracle-ee`:
++
+----
+task release:ee
+----
 
 Only the review and commit of the changelog, the merge of the Pull-Request and the publication of the release are manual steps.
 
-For a release from a maintenance branch use `release/<major>.x` as base branch and add the branch or the tag to the tasks, e.g. `task release:pr -- -b release/4.x` and `task release:galaxy -- -t v4.17.1`.
+For a release from a maintenance branch use `release/<major>.x` as base branch and add the branch or the tag to the tasks, e.g. `task release:pr -- -b release/4.x`, `task release:galaxy -- -t v4.17.1` and `task release:ee -- -t v4.17.1`.
 
 === Install antsibull-changelog
 
@@ -636,6 +648,20 @@ The workflow is not started, when the version is already on Ansible Galaxy, so `
 The mode works only on GitHub with `gh` (and the API of Ansible Galaxy), nothing is changed locally and no release branch is needed.
 The sync is refused, when the branch of the fork contains own commits - no hard reset is done.
 
+==== Mode ee: execution environment to ghcr.io
+
+`-m ee` works like `-m galaxy` (release, branch and sync of the fork are the same),
+but starts the workflow `Deploy Execution Environment` (`.github/workflows/deploy_ee.yml`) in the fork.
+The workflow builds `execution-environment.yml` with `ansible-builder`, runs a smoke test
+and pushes the image to `ghcr.io/<gh user>/ansible-oracle-ee` (login with `GITHUB_TOKEN`, no secret needed).
+
+* Tag: version from `galaxy.yml`. The tag `latest` is set only for releases from `master`, not for `release/<major>.x`.
+* The workflow is not started, when the tag already exists in the registry, so `-m ee` can be repeated safely.
+  The check uses an anonymous pull token, so the package must be public.
+* Setup once in the fork: the package `ansible-oracle-ee` must be public, and the repository needs the role `Write`
+  in the package settings (_Manage Actions access_), when the package was created outside of the workflow.
+  A package created by the workflow is linked to the repository by the label `org.opencontainers.image.source`.
+
 ==== Tasks
 
 The modes are also available as tasks from the repository root.
@@ -646,6 +672,7 @@ task release:pr        # -m pr
 task release:draft     # -m release (incl. website)
 task release:docs      # -m docs
 task release:galaxy    # -m galaxy
+task release:ee        # -m ee
 ----
 
 The creation of the Release-Pull-Request can be tested against your fork:
@@ -665,9 +692,9 @@ Revert all changes in the working tree after the test.
 
 ==== Options
 
-`-m pr|release|galaxy|docs`:: Mode of the script, see above.
+`-m pr|release|galaxy|ee|docs`:: Mode of the script, see above.
 `-b <branch>`:: Base branch of the Release-Pull-Request (only `-m pr`, default: from the version, see <<release-branches>>).
-`-t <tag>`:: Release for `-m galaxy`, e.g. `v4.17.1` (default: latest published release).
+`-t <tag>`:: Release for `-m galaxy` and `-m ee`, e.g. `v4.17.1` (default: latest published release).
 `-n`:: Dry-run: show the commands, which would change something locally or on GitHub, without executing them.
   `fix_fragments.py` runs with `--dry-run`.
 `-r <owner/repo>`:: GitHub repository for the Pull-Request, the release, the lookup of the fragment Pull-Requests and source of the fork sync (default: `oravirt/ansible-oracle`).
@@ -711,7 +738,7 @@ pip modules are checked against the python version, which installs the requireme
 Versions, which do not support this python version (`requires_python` on PyPI), are not proposed:
 
 * python 3.13: venvs from `shell.nix` (`requirements_dev_2.*.txt`, `requirements_doctor.txt`, `requirements_antsibull.txt`)
-* python 3.11: execution environment (`execution-environment.yml`) and `shell.nix` use `requirements_dev.txt`, the lowest version is used.
+* python 3.11: `shell.nix` uses `requirements_dev.txt`, the execution environment (`execution-environment.yml`) uses `tools/ee/requirements.txt`, the lowest version is used.
 
 Change the python version in `renovate.json`, when the python version in `shell.nix` or `execution-environment.yml` is changed.
 Dependencies between pip modules (e.g. a version of `ansible-lint` which needs a newer `ansible-core`) are not checked by renovate.

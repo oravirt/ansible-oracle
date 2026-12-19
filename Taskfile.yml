@@ -11,6 +11,10 @@ includes:
   website:
     taskfile: website/Taskfile.yml
     dir: website
+  # container images: execution environment (docker:ee:build), molecule, hugo
+  docker:
+    taskfile: docker/Taskfile.yaml
+    dir: docker
 
 tasks:
   # Release process with tools/release/build_release.sh, see doc/development.adoc
@@ -42,6 +46,13 @@ tasks:
     dir: "{{.TASKFILE_DIR}}"
     cmds:
       - tools/release/build_release.sh -m galaxy {{.CLI_ARGS}}
+
+  release:ee:
+    desc: Sync master of the fork and push the execution environment of a published release to ghcr.io
+    platforms: ["linux"]
+    dir: "{{.TASKFILE_DIR}}"
+    cmds:
+      - tools/release/build_release.sh -m ee {{.CLI_ARGS}}
 
   example:check:
     desc: Check that requirements.yml use the version from galaxy.yml

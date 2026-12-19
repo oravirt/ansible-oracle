@@ -1,20 +1,63 @@
 ---
+# Execution environment of ansible-oracle (runtime, not for development)
+#
+# Contains ansible-core, Java for AutoUpgrade on the controller and the collection
+# opitzconsulting.ansible_oracle built from this repository with its dependencies (galaxy.yml).
+#
+# Build in the root of the repository with one of:
+#   ansible-builder build -t ansible-oracle-ee:latest
+#   ansible-navigator builder build --tag ansible-oracle-ee:latest
+#   task docker:ee:build        # tags <version of galaxy.yml> and latest
+#
+# Documentation: doc/guides/container.adoc
 version: 3
 
 images:
   base_image:
-    name: quay.io/centos/centos:stream9
+    name: container-registry.oracle.com/os/oraclelinux:9
 
 dependencies:
   python_interpreter:
     package_system: python3.11
     python_path: /usr/bin/python3.11
-  system:
-    - iputils
-    - openssh-clients
-    - less
   ansible_core:
-    package_pip: ansible-core<2.17.0
+    package_pip: ansible-core<2.18.0
   ansible_runner:
     package_pip: ansible-runner==2.4.0
-  python: tools/dev/requirements_dev.txt
+  system: tools/ee/bindep.txt
+  python: tools/ee/requirements.txt
+
+# Sources of the collection => built and installed in the final image
+# The content of a directory is copied into dest => dest contains the directory name
+additional_build_files:
+  - src: galaxy.yml
+    dest: collection
+  - src: README.md
+    dest: collection
+  - src: LICENSE
+    dest: collection
+  - src: meta
+    dest: collection/meta
+  - src: plugins
+    dest: collection/plugins
+  - src: roles
+    dest: collection/roles
+  - src: playbooks
+    dest: collection/playbooks
+
+additional_build_steps:
+  append_final:
+    - COPY _build/collection /tmp/ansible_oracle
+    - >-
+      RUN ansible-galaxy collection build /tmp/ansible_oracle --output-path /tmp/ansible_oracle_build
+      && ansible-galaxy collection install /tmp/ansible_oracle_build/opitzconsulting-ansible_oracle-*.tar.gz
+      -p /usr/share/ansible/collections
+      && rm -rf /tmp/ansible_oracle /tmp/ansible_oracle_build /root/.ansible
+    # mount points: inventory project, software repository (oracle_sw_source_local) and
+    # autoupgrade_local_home ($HOME/autoupgrade: autoupgrade.jar, config, logs, keystore).
+    # A new named volume takes owner and mode from the image => writable for the user 1000.
+    - >-
+      RUN mkdir -p /ansible /orasw /runner/autoupgrade
+      && chown 1000:0 /ansible /orasw /runner/autoupgrade
+      && chmod 0775 /ansible /orasw && chmod 0770 /runner/autoupgrade
+    - WORKDIR /ansible
