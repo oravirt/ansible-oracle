@@ -35,17 +35,25 @@ set -o pipefail
 #   watch it, when the version is not on Ansible Galaxy yet
 #   (only on GitHub, nothing is changed locally)
 #
+# Mode ee:
+# - same release, branch and fork sync as mode galaxy
+# - start the workflow 'Deploy Execution Environment' in the fork for this
+#   branch and watch it, when the tag <version> of ghcr.io/<gh user>/ansible-oracle-ee
+#   does not exist yet; the tag latest is set only for releases from master
+#   (only on GitHub, nothing is changed locally)
+#
 # Mode docs:
 # - update the website with tools/release/build_website.sh -m push, like the
 #   last step of mode release (no release branch needed)
 #
-# Usage: build_release.sh -m pr|release|galaxy|docs [-b <branch>] [-t <tag>] [-n] [-i] [-r <owner/repo>]
+# Usage: build_release.sh -m pr|release|galaxy|ee|docs [-b <branch>] [-t <tag>] [-n] [-i] [-r <owner/repo>]
 #
 #   -m  pr: create the release pull request, release: create the draft release,
 #       galaxy: sync the fork and deploy the release to Ansible Galaxy,
+#       ee: sync the fork and push the execution environment to ghcr.io,
 #       docs: update the website
 #   -b  base branch of the release pull request (only -m pr)
-#   -t  release tag for -m galaxy, e.g. v4.17.1 (default: latest release)
+#   -t  release tag for -m galaxy|ee, e.g. v4.17.1 (default: latest release)
 #   -n  dry-run: show what would be done, nothing is changed locally or on GitHub
 #   -i  ignore changelog fragments without pull request reference
 #       (useful for tests against a fork)
@@ -65,6 +73,11 @@ default_branch="master"
 antsibull=".venv/antsibull/bin/antsibull-changelog"
 collection="opitzconsulting/ansible_oracle"
 deploy_workflow="Deploy Collection"
+ee_workflow="Deploy Execution Environment"
+ee_image="ansible-oracle-ee"
+registry="ghcr.io"
+# deploy function called by sync_fork: deploy_collection or deploy_ee
+deploy_fn=""
 ignore_fragments=false
 dry_run=false
 mode=""
@@ -73,7 +86,7 @@ release_tag=""
 pr_url=""
 
 function usage() {
-  echo "Usage: $0 -m pr|release|galaxy|docs [-b <branch>] [-t <tag>] [-n] [-i] [-r <owner/repo>]"
+  echo "Usage: $0 -m pr|release|galaxy|ee|docs [-b <branch>] [-t <tag>] [-n] [-i] [-r <owner/repo>]"
   exit 2
 }
 
@@ -426,7 +439,7 @@ function sync_fork() {
       return 1
     fi
   fi
-  deploy_collection "${fork}" "${release_br}"
+  "${deploy_fn}" "${fork}" "${release_br}"
 }
 
 # $1: version
@@ -444,24 +457,21 @@ function galaxy_has_version() {
   esac
 }
 
-# $1: fork, $2: branch with the release
-function deploy_collection() {
-  local fork=$1 deploy_branch=$2 started run_id
-
-  if galaxy_has_version "${release_version}" ; then
-    echo "Version ${release_version} of ${collection} is already on Ansible Galaxy"
-    return
-  fi
+# $1: fork, $2: branch, $3: workflow, further arguments: options of gh workflow run (e.g. -f latest=true)
+# start the workflow and watch it until it is finished
+function run_workflow() {
+  local fork=$1 deploy_branch=$2 workflow=$3 started run_id
+  shift 3
 
   # small offset for differences between local and GitHub clock
   started=$(date -u -d '-30 seconds' +%Y-%m-%dT%H:%M:%SZ)
-  echo "Starting workflow '${deploy_workflow}' in ${fork} on ${deploy_branch} for ${release_version}"
-  run gh workflow run "${deploy_workflow}" --repo "${fork}" --ref "${deploy_branch}"
+  echo "Starting workflow '${workflow}' in ${fork} on ${deploy_branch} for ${release_version}"
+  run gh workflow run "${workflow}" --repo "${fork}" --ref "${deploy_branch}" "$@"
   [ "${dry_run}" = false ] || return 0
 
   # gh workflow run does not return the id of the new run
   for _ in $(seq 1 30) ; do
-    run_id=$(gh run list --repo "${fork}" --workflow "${deploy_workflow}" \
+    run_id=$(gh run list --repo "${fork}" --workflow "${workflow}" \
       --event workflow_dispatch --branch "${deploy_branch}" --limit 5 \
       --json databaseId,createdAt \
       --jq "[.[] | select(.createdAt >= \"${started}\")] | .[0].databaseId // empty")
@@ -469,16 +479,72 @@ function deploy_collection() {
     sleep 2
   done
   if [ -z "${run_id}" ] ; then
-    echo "Run of workflow '${deploy_workflow}' not found in ${fork}" >&2
+    echo "Run of workflow '${workflow}' not found in ${fork}" >&2
     return 1
   fi
 
   if ! gh run watch "${run_id}" --repo "${fork}" --exit-status --interval 5 ; then
     gh run view "${run_id}" --repo "${fork}" --log-failed
-    echo "Workflow '${deploy_workflow}' failed" >&2
+    echo "Workflow '${workflow}' failed" >&2
     return 1
   fi
   gh run view "${run_id}" --repo "${fork}"
+}
+
+# $1: fork, $2: branch with the release
+function deploy_collection() {
+  if galaxy_has_version "${release_version}" ; then
+    echo "Version ${release_version} of ${collection} is already on Ansible Galaxy"
+    return
+  fi
+  run_workflow "$1" "$2" "${deploy_workflow}"
+}
+
+# $1: image without registry (<owner>/<name>), $2: tag
+# anonymous pull token => works for public packages
+# 200: tag exists, 404: tag missing (also for a missing package: no token, HTTP 403)
+function registry_has_tag() {
+  local token status
+  token=$(curl -s "https://${registry}/token?scope=repository:$1:pull" | jq -r '.token // empty')
+  status=$(curl -s -o /dev/null -w '%{http_code}' -I \
+    -H "Authorization: Bearer ${token}" \
+    -H "Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json" \
+    "https://${registry}/v2/$1/manifests/$2")
+  case "${status}" in
+    200) return 0 ;;
+    404) return 1 ;;
+    403)
+      if [ -z "${token}" ] ; then
+        # no token for a package, which does not exist yet
+        return 1
+      fi
+      echo "${registry} returned HTTP 403 for $1:$2, is the package public?" >&2
+      exit 1
+      ;;
+    *)
+      echo "${registry} returned HTTP ${status} for $1:$2" >&2
+      exit 1
+      ;;
+  esac
+}
+
+# $1: fork, $2: branch with the release
+# image: ghcr.io/<owner of the fork>/ansible-oracle-ee, latest only for releases from master
+function deploy_ee() {
+  local fork=$1 deploy_branch=$2 image latest=false
+  image="${fork%%/*}"
+  image="${image,,}/${ee_image}"
+
+  if registry_has_tag "${image}" "${release_version}" ; then
+    echo "Tag ${release_version} of ${registry}/${image} already exists"
+    return
+  fi
+  if [ "${deploy_branch}" = "${default_branch}" ] ; then
+    latest=true
+  else
+    echo "Release from ${deploy_branch}: tag latest of ${registry}/${image} is not changed"
+  fi
+  run_workflow "${fork}" "${deploy_branch}" "${ee_workflow}" -f "latest=${latest}"
 }
 
 while getopts "b:im:nr:t:" opt ; do
@@ -520,6 +586,11 @@ case "${mode}" in
     update_website
     ;;
   galaxy)
+    deploy_fn=deploy_collection
+    sync_fork
+    ;;
+  ee)
+    deploy_fn=deploy_ee
     sync_fork
     ;;
   docs)
