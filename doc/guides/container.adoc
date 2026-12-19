@@ -20,8 +20,8 @@ The image contains:
 * the Python modules for the Ansible controller: `pexpect` (keystore of AutoUpgrade), `xmltodict`, `netaddr`, and `oracledb` in thin mode
   (see link:db_modules_controller.adoc[Database modules on the Ansible controller])
 
-The image is not published to a registry.
-You build it locally from the repository.
+The image is not published by the project.
+You build it locally from the repository and can push it to your own registry (see <<Own registry>>).
 
 NOTE: The image is for running ansible-oracle.
 The tools for development (`ansible-lint`, `molecule`, ...) are not included, see link:../development.adoc[How to develop].
@@ -49,6 +49,37 @@ Add `--container-runtime docker` for docker.
 
 The collection in the image is built from your current checkout.
 Check out a release tag to get an image for a released version.
+
+==== Own registry
+
+`EE_IMAGE` sets the image name without the tag (default `ansible-oracle-ee`).
+The tag is the version from `galaxy.yml`, and `latest` is set in addition.
+
+[cols="1,2,1",options="header"]
+|===
+|Variable |Description |Default
+
+|`EE_IMAGE` |image name with registry and path, without tag |`ansible-oracle-ee`
+|`EE_VERSION` |tag of `ee:build` and `ee:push`, e.g. `5.3.0-1` for a rebuild of the same collection version |version from `galaxy.yml`
+|`EE_TAG` |tag of `ee:pull` and `ee:shell` |`latest`
+|`CONTAINER_CMD` |`docker` or `podman` |`docker`
+|===
+
+[source,shell]
+----
+# build machine: build and push <image>:<version> and <image>:latest
+docker login registry.example.com
+task docker:ee:build EE_IMAGE=registry.example.com/dba/ansible-oracle-ee
+task docker:ee:push  EE_IMAGE=registry.example.com/dba/ansible-oracle-ee
+
+# Ansible controller: pull a fixed version
+docker pull registry.example.com/dba/ansible-oracle-ee:5.3.0
+task docker:ee:pull EE_IMAGE=registry.example.com/dba/ansible-oracle-ee EE_TAG=5.3.0   # same, from the repository
+----
+
+Use the full image name in `docker run` and in `ansible-navigator.yml` (`execution-environment.image`).
+Remove `pull.policy: never` from `ansible-navigator.yml`, so that ansible-navigator can pull the image.
+Use a fixed version instead of `latest` on the controllers to get reproducible runs.
 
 The link:../../example/rac/ansible/execution-environment.yml[example `rac`] contains a standalone definition for an inventory project.
 It installs the collection from Ansible Galaxy (`requirements.yml`) instead of the repository.
