@@ -4,7 +4,7 @@ FROM docker.io/floryn90/hugo:0.172.4-ext-ubuntu
 # which Docsy 0.15 and Bootstrap 5.3 still use => Dart Sass 1.x replaces the version of the base image.
 # Renovate allows only versions below 2 (renovate.json), see doc/website.adoc
 # renovate: datasource=github-releases depName=sass/dart-sass
-ARG DART_SASS_VERSION=1.108.2
+ARG DART_SASS_VERSION=1.109.0
 USER root
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
