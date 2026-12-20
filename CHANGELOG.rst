@@ -4,6 +4,48 @@ opitzconsulting.ansible\_oracle Release Notes
 
 .. contents:: Topics
 
+v5.4.0
+======
+
+Minor Changes
+-------------
+
+- example rac: standalone execution-environment.yml with the collection from Ansible Galaxy (oravirt#777)
+- execution environment: new runtime image (execution-environment.yml) with the collection, Java and pexpect for the download of patches with AutoUpgrade on the Ansible controller, build with task docker:ee:build, push/pull to an own registry with EE_IMAGE (doc/guides/container.adoc) (oravirt#777)
+- release: build_release.sh -m ee -u (task release:ee -- -u -t <tag>) rebuilds the execution environment of an existing release with the definition of master as <version>-<revision>, e.g. for security fixes (oravirt#777)
+- release: new mode build_release.sh -m ee (task release:ee) and workflow Deploy Execution Environment, push the execution environment of a release to ghcr.io/<gh user>/ansible-oracle-ee (oravirt#777)
+- renovate: update container-registry.oracle.com/os/oraclelinux from 9 to 10 (oravirt#781)
+- renovate: update docker.io/floryn90/hugo from 0.172.3 to 0.172.4 (oravirt#776)
+- renovate: update docker/login-action from 3.7.0 to 4.8.0 (oravirt#782)
+- renovate: update ghcr.io/puppeteer/puppeteer from 26.2.0 to 26.3.0 (oravirt#775)
+- renovate: update python from 3.11.18 to 3.15.3 (oravirt#779)
+- renovate: update sass/dart-sass from 1.108.2 to 1.109.0 (oravirt#780)
+
+Removed Features (previously deprecated)
+----------------------------------------
+
+- docker: removed the outdated docker/Dockerfile and docker/docker-compose.yml (Ansible 8.6.1, Debian buster), replaced by the execution environment (doc/guides/container.adoc) (oravirt#777)
+
+Bugfixes
+--------
+
+- ahf: the query of the installed version, the check of the TFA daemon and the reading of the Compliance autoruns run in check mode (the result decides about installation/upgrade and start of TFA); installation/upgrade (extract, signature, setup) is skipped in check mode with an info message, the configuration is skipped in check mode if AHF is not installed yet (oravirt#771)
+- autoupgrade: skip copying autoupgrade.jar in check mode when the download of the jar would only happen in the real run (oravirt#771)
+- autoupgrade: skip renaming Gold Images in check mode, because AutoUpgrade does not download in check mode (patches_info.json does not exist) (oravirt#771)
+- autoupgrade: the AutoUpgrade runs (analyze, fixups, deploy) are always skipped in check mode (info message for analyze/fixups of pending PDBs and for a resumed deploy); the asserts of their results (checklist, prechecks, PDBs after deploy, no unfinished deploy if the recovery data would be cleared) are skipped then, the asserts of the database state stay active; installation and configuration (keystore, config files) are skipped with an info message if AutoUpgrade is not installed yet (directories are missing) (oravirt#771)
+- autoupgrade: the check of the Python module pexpect runs in check mode (expect does not support check mode, the assert failed) (oravirt#771)
+- autoupgrade: the connection check to Oracle (proxy_check, uri HEAD) runs in check mode (oravirt#771)
+- autoupgrade: the credential check of the keystore (expect with list/exit, read-only), java -version and the version query run in check mode (the version query only if the jar already exists); the assert of the credentials is skipped in check mode if no output exists (keystore is created in the same run) (oravirt#771)
+- oracle_facts: return the same facts in check mode as in normal mode (the module is read-only, the early exit without facts was removed) (oravirt#771)
+- oradb_manage_db: a pending Out-of-Place switch of the ORACLE_HOME (database and listener) is visible in check mode; the reading tasks (srvctl config/status, ORACLE_HOME of the running instance and listener, release and location of SPFile of the ORACLE_HOMEs) run in check mode, the writing tasks are reported as changed or skipped; SEHA: no evaluation of the node of the instance in check mode (oravirt#771)
+- oradb_manage_wallet: listing of credentials and wallet contents (mkstore/orapki) is read-only, runs in check mode and is never reported as changed; typo in task names fixed (oravirt#771)
+- oradb_rman, oradb_manage_wallet: listing/display of wallet contents is skipped if the wallet does not exist yet (check mode before the first run); missing output is handled (oravirt#771)
+- oradb_rman: listing of wallet contents runs in check mode (oravirt#771)
+- orahost_meta: read-only tasks (PAGE_SIZE, Hugepagesize, kernel.sem) now run in check mode (oravirt#771)
+- orahost_meta: skip the kdump check on hosts without systemd, e.g. localhost in a container for the download with AutoUpgrade (oravirt#777)
+- pyoracledb: pass an empty extra_args to pip if there are no options (pip reports always changed in check mode for non-empty extra_args) (oravirt#771)
+- website: build with Dart Sass 1.x in docker/hugo, Dart Sass 2.x of the hugo image removed @import and red() which Docsy 0.15 and Bootstrap 5.3 use (oravirt#778)
+
 v5.3.0
 ======
 
