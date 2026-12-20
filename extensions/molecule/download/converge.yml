@@ -31,6 +31,8 @@
     autoupgrade_download_dir: /u01/stage
     # gold images for all other scenarios: gold_images.yml
     autoupgrade_download_gold_image_rename: true
+    # apex-latest.zip / ords-latest.zip => apex_<version>.zip / ords_<version>.zip (gold_images.yml)
+    autoupgrade_download_media_rename: true
   tasks:
     # - debug: var=oracle_sw_patches
     - name: Assert credentials
@@ -102,24 +104,26 @@
       ansible.builtin.stat:
         path: "{{ molecule_gold_image_dir }}/{{ item.name }}"
         get_checksum: false
-      loop: "{{ molecule_gold_images }}"
+      loop: "{{ molecule_download_files }}"
       loop_control:
         label: "{{ item.name }}"
       register: _molecule_gold_image_stat
 
-    # patches from group_vars (proxy/download test) + missing gold images
-    - name: Add missing gold images to the download
+    # patches from group_vars (proxy/download test) + missing files (gold images, APEX, ORDS).
+    # gold_image is an attribute of the entries (gold_images.yml). Files of the same AutoUpgrade patch
+    # (apex-latest.zip and the APEX patch) result in one entry: unique.
+    - name: Add missing files to the download
       ansible.builtin.set_fact:
         _molecule_gold_images_missing: "{{ _missing }}"
         autoupgrade_download_patches: >-
           {{ autoupgrade_download_patches
              + (_missing | map('dict2items') | map('rejectattr', 'key', 'equalto', 'name')
-                | map('items2dict') | map('combine', {'gold_image': 'ALL'}) | list) }}
+                | map('items2dict') | unique | list) }}
       vars:
         _missing: >-
           {{ _molecule_gold_image_stat.results | rejectattr('stat.exists') | map(attribute='item') | list }}
 
-    - name: Show missing gold images
+    - name: Show missing files
       ansible.builtin.debug:
         msg: "{{ _molecule_gold_images_missing | map(attribute='name') | list or 'none' }}"
 

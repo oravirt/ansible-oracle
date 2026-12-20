@@ -20,6 +20,7 @@ See `doc/guides/autoupgrade_upgrade.adoc` for the upgrade of PDBs.
 
 - [Requirements](#requirements)
 - [Default Variables](#default-variables)
+  - [autoupgrade_download_apex_prefix](#autoupgrade_download_apex_prefix)
   - [autoupgrade_download_dir](#autoupgrade_download_dir)
   - [autoupgrade_download_filename_regex](#autoupgrade_download_filename_regex)
   - [autoupgrade_download_gold_image](#autoupgrade_download_gold_image)
@@ -28,6 +29,8 @@ See `doc/guides/autoupgrade_upgrade.adoc` for the upgrade of PDBs.
   - [autoupgrade_download_gold_image_prefix_gi](#autoupgrade_download_gold_image_prefix_gi)
   - [autoupgrade_download_gold_image_rename](#autoupgrade_download_gold_image_rename)
   - [autoupgrade_download_latest](#autoupgrade_download_latest)
+  - [autoupgrade_download_media_rename](#autoupgrade_download_media_rename)
+  - [autoupgrade_download_ords_prefix](#autoupgrade_download_ords_prefix)
   - [autoupgrade_download_patches](#autoupgrade_download_patches)
   - [autoupgrade_download_platform](#autoupgrade_download_platform)
   - [autoupgrade_download_supported_releases](#autoupgrade_download_supported_releases)
@@ -77,6 +80,17 @@ See `doc/guides/autoupgrade_upgrade.adoc` for the upgrade of PDBs.
 - Minimum Ansible version: `2.16.0`
 
 ## Default Variables
+
+### autoupgrade_download_apex_prefix
+
+Prefix for the new filename of APEX (`autoupgrade_download_media_rename: true`).
+The default creates the filename expected by role `oraapex` (`apex_<apex_version>.zip`).
+
+#### Default value
+
+```YAML
+autoupgrade_download_apex_prefix: apex_
+```
 
 ### autoupgrade_download_dir
 
@@ -220,6 +234,36 @@ Existing installations are only replaced with `autoupgrade_force_update: true`.
 autoupgrade_download_latest: false
 ```
 
+### autoupgrade_download_media_rename
+
+Rename `apex-latest.zip` and `ords-latest.zip` after the download.
+AutoUpgrade names both files without a version.
+
+The file is renamed to `autoupgrade_download_apex_prefix` / `autoupgrade_download_ords_prefix`
++ version + `.zip`, e.g. `apex_26.2.zip` and `ords_26.3.2.329.1616.zip`.
+A symlink with the original filename is created:
+AutoUpgrade finds the file under the original name and skips a new download.
+The release is part of the description in `patches_info.json` in `autoupgrade_download_dir`.
+
+A newer release is downloaded after removing the symlink.
+The APEX patch has a unique filename and is not renamed.
+
+#### Default value
+
+```YAML
+autoupgrade_download_media_rename: false
+```
+
+### autoupgrade_download_ords_prefix
+
+Prefix for the new filename of ORDS (`autoupgrade_download_media_rename: true`).
+
+#### Default value
+
+```YAML
+autoupgrade_download_ords_prefix: ords_
+```
+
 ### autoupgrade_download_patches
 
 List of patches to download with `download_patches.yml`.
@@ -231,6 +275,22 @@ Each element creates a `patch<n>` section in the AutoUpgrade config file.
 | patch | mandatory: e.g. `RECOMMENDED` or `RU,OPATCH,OJVM,DPBP` or `RU:19.28,OPATCH` |
 | platform | optional: default `autoupgrade_download_platform` |
 | gold_image | optional: `NO`, `AUTO`, `YES`, `ALL` - default `autoupgrade_download_gold_image` |
+
+APEX, ORDS and the APEX patch are downloaded with the keywords `APEX`, `APEXPATCH` and `ORDS`
+(release stays as for the database, e.g. `target_version: 19`; `gold_image: "NO"`).
+`APEXPATCH:<release>` is the PSE bundle on top of the APEX release.
+AutoUpgrade names the files itself - the names can not be configured:
+
+| Keyword | File | Remark |
+| --- | --- | --- |
+| `APEX` | `apex-latest.zip` | always the latest APEX release, no version in the filename |
+| `APEXPATCH:26.2` | `p40040466_262_Generic.zip` | PSE bundle for APEX 26.2, name from the patch id and release |
+| `ORDS` | `ords-latest.zip` | always the latest ORDS release, no version in the filename |
+
+`apex-latest.zip` and `ords-latest.zip` are not unique: AutoUpgrade finds the existing file
+(`LOCATED`) and does not download a newer release. Delete or rename the file to get a new version
+(e.g. `apex-latest.zip` => `apex_26.2.zip`, the name expected by role `oraapex`).
+`autoupgrade_download_media_rename` renames both files and creates a symlink with the original filename.
 
 #### Default value
 
@@ -249,6 +309,13 @@ autoupgrade_download_patches:
     platform: LINUX.X64
   - target_version: 19
     patch: RU,OPATCH,OJVM,DPBP
+    gold_image: "NO"
+  # APEX 26.2 incl. PSE bundle, release stays on 19
+  - target_version: 19
+    patch: APEX,APEXPATCH:26.2
+    gold_image: "NO"
+  - target_version: 19
+    patch: ORDS
     gold_image: "NO"
 ```
 

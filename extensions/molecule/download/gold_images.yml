@@ -12,9 +12,31 @@
 # gold image (timestamp in the filename) and would download all images again.
 molecule_gold_image_dir: /vagrant
 molecule_gold_images:
-  - {name: "db_home_{{ molecule_ru_19_prev }}.zip", target_version: 19, patch: "RU:{{ molecule_ru_19_prev }},OPATCH"}
-  - {name: "db_home_{{ molecule_ru_19 }}.zip", target_version: 19, patch: "RU:{{ molecule_ru_19 }},OPATCH"}
-  - {name: "db_home_{{ molecule_ru_26_prev_short }}.zip", target_version: 26, patch: "RU:{{ molecule_ru_26_prev }},OPATCH"}
-  - {name: "db_home_{{ molecule_ru_26_short }}.zip", target_version: 26, patch: "RU:{{ molecule_ru_26 }},OPATCH"}
-  - {name: "gi_goldimage_{{ molecule_ru_26_prev_gi }}.zip", target_version: 26, patch: "GI:{{ molecule_ru_26_prev }}"}
-  - {name: "gi_goldimage_{{ molecule_ru_26_gi }}.zip", target_version: 26, patch: "GI:{{ molecule_ru_26 }}"}
+  - {name: "db_home_{{ molecule_ru_19_prev }}.zip", target_version: 19, patch: "RU:{{ molecule_ru_19_prev }},OPATCH", gold_image: "ALL"}
+  - {name: "db_home_{{ molecule_ru_19 }}.zip", target_version: 19, patch: "RU:{{ molecule_ru_19 }},OPATCH", gold_image: "ALL"}
+  - {name: "db_home_{{ molecule_ru_26_prev_short }}.zip", target_version: 26, patch: "RU:{{ molecule_ru_26_prev }},OPATCH", gold_image: "ALL"}
+  - {name: "db_home_{{ molecule_ru_26_short }}.zip", target_version: 26, patch: "RU:{{ molecule_ru_26 }},OPATCH", gold_image: "ALL"}
+  - {name: "gi_goldimage_{{ molecule_ru_26_prev_gi }}.zip", target_version: 26, patch: "GI:{{ molecule_ru_26_prev }}", gold_image: "ALL"}
+  - {name: "gi_goldimage_{{ molecule_ru_26_gi }}.zip", target_version: 26, patch: "GI:{{ molecule_ru_26 }}", gold_image: "ALL"}
+
+# APEX and ORDS: installation media and APEX patch (PSE bundle) from AutoUpgrade.
+# AutoUpgrade names the files apex-latest.zip / ords-latest.zip (no version) and
+# p<patchid>_<apex release without dot>_Generic.zip for the patch (e.g. p40040466_262_Generic.zip).
+# The role renames the media (autoupgrade_download_media_rename, converge.yml) to
+# apex_<version>.zip / ords_<version>.zip and creates a symlink with the original name in the container.
+# The renamed files are copied to molecule_gold_image_dir (the Windows mount has no symlinks).
+# The versions are part of the filenames => update them after a new release of APEX / ORDS
+# (the description of the download in patches_info.json shows the version).
+# The release stays on 19 (target_version), AutoUpgrade does not need a database for the download.
+# Existing files are never replaced.
+# (the oraapex role expects p<patchid>_<release without dot>0_Generic.zip, e.g. ..._2620_...)
+molecule_apex_version: "26.2"
+molecule_ords_version: "26.3.2.329.1616"
+molecule_apex_patch_file: p40040466_262_Generic.zip
+molecule_media:
+  - {name: "apex_{{ molecule_apex_version }}.zip", target_version: 19, patch: "APEX,APEXPATCH:{{ molecule_apex_version }}", gold_image: "NO"}
+  - {name: "{{ molecule_apex_patch_file }}", target_version: 19, patch: "APEX,APEXPATCH:{{ molecule_apex_version }}", gold_image: "NO"}
+  - {name: "ords_{{ molecule_ords_version }}.zip", target_version: 19, patch: ORDS, gold_image: "NO"}
+
+# gold images + APEX/ORDS
+molecule_download_files: "{{ molecule_gold_images + molecule_media }}"

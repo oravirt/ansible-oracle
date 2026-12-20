@@ -228,6 +228,34 @@ _autoupgrade_gold_images: >-
   {%- endfor -%}
   {{ ns.res }}
 
+# APEX and ORDS from patches_info.json (autoupgrade_download_media_rename)
+# src:  apex-latest.zip / ords-latest.zip (no version in the filename)
+# dest: autoupgrade_download_apex_prefix / autoupgrade_download_ords_prefix + version + .zip
+#       version is the 2nd word of the description:
+#       'apex-latest.zip 26.2 (October 2026)'                 => apex_26.2.zip
+#       'ords-latest.zip 26.3.2.329.1616 (November 2026)'     => ords_26.3.2.329.1616.zip
+# The APEX patch (p<id>_<release>_Generic.zip) has a unique name already.
+_autoupgrade_media_renames: >-
+  {%- set ns = namespace(res=[]) -%}
+  {%- set info = (_autoupgrade_patches_info.content | default('') | b64decode or '{}') | from_json -%}
+  {%- for p in info.patches | default([]) -%}
+  {%-   set d = (p.description | default('')).split() -%}
+  {%-   if d | length > 1 and d[0] in ('apex-latest.zip', 'ords-latest.zip') -%}
+  {%-     if d[0] is match('apex') -%}
+  {%-       set prefix = autoupgrade_download_apex_prefix -%}
+  {%-     else -%}
+  {%-       set prefix = autoupgrade_download_ords_prefix -%}
+  {%-     endif -%}
+  {%-     set ns.res = ns.res + [{'src': d[0], 'dest': prefix ~ d[1] ~ '.zip'}] -%}
+  {%-   endif -%}
+  {%- endfor -%}
+  {{ ns.res }}
+
+# files to rename after the download (Gold Images and/or APEX/ORDS)
+_autoupgrade_rename_list: >-
+  {{ (_autoupgrade_gold_images if autoupgrade_download_gold_image_rename | bool else [])
+     + (_autoupgrade_media_renames if autoupgrade_download_media_rename | bool else []) }}
+
 # regex for renamed Gold Images (autoupgrade_download_gold_image_latest)
 # database: db_home_26.04.zip, Grid Infrastructure: gi_goldimage_26_04.zip
 _autoupgrade_gold_image_re_db: "^{{ autoupgrade_download_gold_image_prefix | regex_escape }}[0-9]+\\.[0-9]+\\.zip$"
