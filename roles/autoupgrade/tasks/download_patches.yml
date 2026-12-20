@@ -100,12 +100,13 @@
              | list }}
 
     # Gold Images get unique filenames with a timestamp from AutoUpgrade.
+    # APEX and ORDS are named apex-latest.zip / ords-latest.zip without a version.
     # Rename them and create a symlink with the original filename,
     # because AutoUpgrade skips the download when the file exists.
     # Symlinks are created only after the rename => removed symlinks are not recreated.
-    - name: autoupgrade | Rename Gold Images
+    - name: autoupgrade | Rename Gold Images, APEX and ORDS
       when:
-        - autoupgrade_download_gold_image_rename | bool
+        - autoupgrade_download_gold_image_rename | bool or autoupgrade_download_media_rename | bool
         # check mode: AutoUpgrade did not download anything => no patches_info.json
         - not (ansible_check_mode and _autoupgrade_download_res is skipped)
       block:
@@ -118,7 +119,7 @@
           ansible.builtin.stat:
             path: "{{ autoupgrade_download_dir }}/{{ augi.src }}"
             get_checksum: false
-          loop: "{{ _autoupgrade_gold_images }}"
+          loop: "{{ _autoupgrade_rename_list }}"
           loop_control:
             loop_var: augi
             label: "{{ augi.src }}"
@@ -174,6 +175,7 @@
             file_type: file
           register: _autoupgrade_gold_image_files
           when:
+            - autoupgrade_download_gold_image_rename | bool
             - autoupgrade_download_gold_image_latest | bool
 
         - name: autoupgrade | Create symlink to the latest Gold Image
@@ -186,6 +188,7 @@
             loop_var: aulg
             label: "{{ aulg.key }} -> {{ aulg.value.file }}"
           when:
+            - autoupgrade_download_gold_image_rename | bool
             - autoupgrade_download_gold_image_latest | bool
 
     - name: autoupgrade | Warn about unavailable patches

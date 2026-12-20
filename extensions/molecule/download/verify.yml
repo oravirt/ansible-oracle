@@ -83,7 +83,7 @@
       ansible.builtin.stat:
         path: "{{ molecule_gold_image_dir }}/{{ item.name }}"
         get_checksum: false
-      loop: "{{ molecule_gold_images }}"
+      loop: "{{ molecule_download_files }}"
       loop_control:
         label: "{{ item.name }}"
       register: _verify_gold_images
@@ -95,7 +95,7 @@
         fail_msg: >-
           Missing in {{ molecule_gold_image_dir }} (MOLECULE_SW_DIR):
           {{ _verify_gold_images.results | rejectattr('stat.exists') | map(attribute='item.name') | list }}
-        success_msg: "{{ molecule_gold_images | map(attribute='name') | list }}"
+        success_msg: "{{ molecule_download_files | map(attribute='name') | list }}"
 
 # AutoUpgrade on the controller (converge, second play): inventory name, become as oracle_user.
 # Everything is below the home of oracle_user, nothing in the home of the connection user (root).
