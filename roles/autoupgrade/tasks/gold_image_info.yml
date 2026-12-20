@@ -1,0 +1,62 @@
+---
+# List the patches (RU, OCW, OJVM, ...) contained in Gold Images.
+# The patches are read from inventory/ContentsXML/oui-patch.xml in the zip file, nothing is extracted.
+# Requires python3 on the host, where the tasks run.
+- name: autoupgrade | Patches in Gold Images
+  become: "{{ _autoupgrade_become }}"
+  become_user: "{{ _autoupgrade_become_user }}"
+  delegate_to: "{{ _autoupgrade_delegate_to }}"
+  run_once: "{{ _autoupgrade_run_local | bool }}"
+  block:
+    - name: autoupgrade | Find Gold Images
+      ansible.builtin.find:
+        paths: "{{ autoupgrade_download_dir }}"
+        patterns:
+          - "{{ _autoupgrade_gold_image_info_re }}"
+        use_regex: true
+        # regular files only: symlinks to a renamed Gold Image would list the image twice
+        file_type: file
+      register: _autoupgrade_gold_image_info_found
+      when:
+        - autoupgrade_gold_image_info_files | length == 0
+        - not _autoupgrade_gold_image_info_current | default(false) | bool
+
+    - name: autoupgrade | No Gold Image in this download
+      ansible.builtin.debug:
+        msg: >-
+          AutoUpgrade did not download or locate a Gold Image (gold_image: NO or only patches requested).
+          Use the playbook autoupgrade_gold_image_info.yml to list the Gold Images in {{ autoupgrade_download_dir }}.
+      when:
+        - _autoupgrade_gold_image_info_list | length == 0
+
+    - name: autoupgrade | Read patches from Gold Images
+      # python3 instead of unzip (not installed on every host, e.g. not in the molecule container)
+      # prints the lines with the patch id and the description of each patch
+      # failure (no zip file, no oui-patch.xml): traceback, the last line is shown
+      ansible.builtin.command:
+        argv:
+          - python3
+          - -c
+          - |
+            import sys, zipfile
+            with zipfile.ZipFile(sys.argv[1]) as z:
+                for line in z.read('inventory/ContentsXML/oui-patch.xml').decode('utf-8', 'replace').splitlines():
+                    if line.startswith(('<ONEOFF ', '<DESC>')):
+                        print(line)
+          - "{{ augf }}"
+      loop: "{{ _autoupgrade_gold_image_info_list }}"
+      loop_control:
+        loop_var: augf
+        label: "{{ augf | basename }}"
+      register: _autoupgrade_gold_image_info_res
+      changed_when: false
+      # one damaged file does not stop the list of the others, the error is shown instead of the patches
+      failed_when: false
+
+    - name: autoupgrade | Show patches in Gold Images
+      ansible.builtin.debug:
+        msg: "{{ _autoupgrade_gold_image_info_patches[augr.augf | basename] | default([]) }}"
+      loop: "{{ _autoupgrade_gold_image_info_res.results }}"
+      loop_control:
+        loop_var: augr
+        label: "{{ augr.augf | basename }}"
