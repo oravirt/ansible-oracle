@@ -191,6 +191,15 @@
             - autoupgrade_download_gold_image_rename | bool
             - autoupgrade_download_gold_image_latest | bool
 
+    - name: autoupgrade | Patches in Gold Images
+      ansible.builtin.include_tasks: gold_image_info.yml
+      vars:
+        # only the Gold Images of this download
+        _autoupgrade_gold_image_info_current: true
+      when:
+        - autoupgrade_download_gold_image_info | bool
+        - not (ansible_check_mode and _autoupgrade_download_res is skipped)
+
     - name: autoupgrade | Warn about unavailable patches
       ansible.builtin.debug:
         msg: >-

@@ -549,3 +549,46 @@ _autoupgrade_proxy_check_details: >-
   {%-   set ns.lines = ns.lines + ['--- ' ~ f.url ~ ' ---', 'Error: ' ~ f.error, 'Hint:  ' ~ f.hint] -%}
   {%- endfor -%}
   {{ ns.lines }}
+
+# Gold Images with patch list
+# - autoupgrade_gold_image_info_files set: these files
+# - called by download_patches.yml (_autoupgrade_gold_image_info_current): only the Gold Images of this AutoUpgrade
+#   run, not those of earlier downloads. patches_info.json is not usable, AutoUpgrade appends to it with every
+#   download. The output of AutoUpgrade shows 'File: <name>.zip ... VALIDATED' (downloaded) or 'LOCATED' (exists).
+#   No Gold Image in the output (gold_image: NO) => nothing to show.
+#   A renamed Gold Image (autoupgrade_download_gold_image_rename) is found under the original name (symlink).
+# - otherwise (playbook autoupgrade_gold_image_info.yml): all Gold Images in autoupgrade_download_dir,
+#   original names of AutoUpgrade and renamed Gold Images
+_autoupgrade_gold_image_info_re: >-
+  ^({{ ['db_goldimage_', 'gi_goldimage_', autoupgrade_download_gold_image_prefix, autoupgrade_download_gold_image_prefix_gi]
+        | map('regex_escape') | unique | join('|') }}).*\.zip$
+
+_autoupgrade_gold_image_info_current_files: >-
+  {{ _autoupgrade_download_res.stdout | default('')
+     | regex_findall('File: ([^\s\x08|]+\.zip)')
+     | select('match', '^(db|gi)_goldimage_') | unique
+     | map('regex_replace', '^', autoupgrade_download_dir ~ '/') | list }}
+
+_autoupgrade_gold_image_info_list: >-
+  {{ autoupgrade_gold_image_info_files
+     if autoupgrade_gold_image_info_files | length > 0
+     else (_autoupgrade_gold_image_info_current_files
+           if _autoupgrade_gold_image_info_current | default(false) | bool
+           else (_autoupgrade_gold_image_info_found.files | default([]) | map(attribute='path') | sort | list)) }}
+
+# filename => ['<patch id>: <description>', ...] from the output of grep on oui-patch.xml
+# last line of the error instead of the patches, when the file cannot be read
+# only patches with TYPE="unknown" (applied by the Gold Image), not the base release (TYPE="upgrade" / "update")
+_autoupgrade_gold_image_info_patches: >-
+  {%- set ns = namespace(res={}) -%}
+  {%- for r in _autoupgrade_gold_image_info_res.results | default([]) -%}
+  {%-   set items = [] -%}
+  {%-   for m in r.stdout | default('') | regex_findall('REF_ID="([0-9]*)"[^\n]*TYPE="unknown"[^\n]*\n<DESC>(.*?)</DESC>') -%}
+  {%-     set _ = items.append((m[0] or '?') ~ ': ' ~ m[1]) -%}
+  {%-   endfor -%}
+  {%-   if r.rc | default(0) != 0 -%}
+  {%-     set _ = items.append('ERROR: ' ~ (r.stderr | default('') | trim | split('\n') | reject('equalto', '') | list | last | default('rc=' ~ r.rc))) -%}
+  {%-   endif -%}
+  {%-   set _ = ns.res.update({r.augf | basename: items}) -%}
+  {%- endfor -%}
+  {{ ns.res }}

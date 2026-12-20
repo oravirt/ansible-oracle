@@ -189,6 +189,7 @@ See <<Execution on Ansible controller or database server>>.
 |`oracle_sw_patches`, `db_homes_installed` / `db_homes_config`, `oracle_install_version_gi` |*one of the two* |`[]` |Used when `autoupgrade_download_use_oracle_sw_patches: true` (default) in addition to `autoupgrade_download_patches`. The play fails with "Nothing to download", when both lists are empty. See <<Additional patches>>.
 |`autoupgrade_download_dir` |no |`oracle_sw_source_local` |Directory for the downloaded patches (`global.download_folder`).
 |`autoupgrade_download_gold_image*` |no |see README |Gold Images, see <<Gold Image>>.
+|`autoupgrade_download_gold_image_info` |no |`false` |List the patches contained in the Gold Images of this download. See <<Patches in a gold image>>.
 4+|_Internet / proxy_
 |`http_proxy`, `https_proxy`, `no_proxy` |only behind a proxy |empty |Proxy for `get_url`, AutoUpgrade and the check of the connection. See <<Proxy>>.
 |`autoupgrade_proxy_username`, `autoupgrade_proxy_password` |no |empty |Proxy credentials.
@@ -312,6 +313,7 @@ Each area of AutoUpgrade has its own task file, which must be called with `tasks
 |`install.yml` | Install `autoupgrade.jar`. Optional download of the latest version from Oracle.
 |`keystore.yml` | Create/update the keystore with the My Oracle Support credentials. Included by `download_patches.yml`.
 |`download_patches.yml` | Download patches with AutoUpgrade. Includes `install.yml` and `keystore.yml`.
+|`gold_image_info.yml` | List the patches contained in Gold Images. Included by `download_patches.yml` with `autoupgrade_download_gold_image_info: true`.
 |`upgrade_analyze.yml` | Analyze phase for the Unplug/Plug upgrade of PDBs (`analyze`). Includes `install.yml`.
 |`upgrade_fixups.yml` | Fixups phase (`fixups`) in the source CDB/PDBs. Includes `upgrade_analyze.yml`.
 |`upgrade_deploy.yml` | Unplug/Plug upgrade of PDBs. Executes `upgrade_analyze.yml` first.
@@ -333,6 +335,7 @@ Each area of AutoUpgrade has its own task file, which must be called with `tasks
 |Playbook |Description
 |`playbooks/autoupgrade_install.yml` | Install AutoUpgrade. `hostgroup` is mandatory. Use `autoupgrade_run_local: false` for the database servers.
 |`playbooks/autoupgrade_download_patches.yml` | Download patches with AutoUpgrade.
+|`playbooks/autoupgrade_gold_image_info.yml` | List the patches contained in the Gold Images in `autoupgrade_download_dir`.
 |`playbooks/autoupgrade_upgrade_analyze.yml` | Analyze phase for the upgrade of PDBs. `hostgroup` is mandatory.
 |`playbooks/autoupgrade_upgrade_fixups.yml` | Fixups phase for the upgrade of PDBs. `hostgroup` is mandatory.
 |`playbooks/autoupgrade_upgrade.yml` | Unplug/Plug upgrade of PDBs (analyze phase + deploy). `hostgroup` is mandatory.
@@ -713,6 +716,24 @@ The service creates the gold image on demand, when no suitable image is cached.
 
 The value is set for all sections with `autoupgrade_download_gold_image` or per entry with `gold_image` in `autoupgrade_download_patches`.
 An empty `autoupgrade_download_gold_image` (default of the role) does not write the parameter => `AUTO`.
+
+===== Patches in a gold image
+
+A gold image contains the Release Update and further patches (OCW, OJVM, one-off patches, ...).
+The list is read from `inventory/ContentsXML/oui-patch.xml` in the zip file, nothing is extracted.
+Only `python3` is required on the host, where the tasks run.
+
+`autoupgrade_download_gold_image_info: true` lists the patches after the download.
+Only the gold images of this AutoUpgrade run are listed (downloaded or already existing),
+not the images of earlier downloads in `autoupgrade_download_dir`.
+Without a gold image (`gold_image: NO`) the role shows a message.
+
+All gold images in `autoupgrade_download_dir` (or the zip files in `autoupgrade_gold_image_info_files`)
+are listed by the playbook:
+
+----
+ansible-playbook opitzconsulting.ansible_oracle.autoupgrade_gold_image_info
+----
 
 ===== Requirements
 

@@ -10,6 +10,7 @@ Each area of AutoUpgrade has its own task file, which must be called with `tasks
 | `assert.yml` | Check variables and Java |
 | `install.yml` | Install `autoupgrade.jar` into `autoupgrade_home` |
 | `download_patches.yml` | Download patches from My Oracle Support with AutoUpgrade |
+| `gold_image_info.yml` | List the patches contained in Gold Images |
 | `upgrade_analyze.yml` | Analyze phase for the Unplug/Plug upgrade of PDBs (`oracle_pdbs`): AutoUpgrade `analyze` |
 | `upgrade_fixups.yml` | Fixups phase: AutoUpgrade `fixups` in the source CDB/PDBs |
 | `upgrade_deploy.yml` | Unplug/Plug upgrade of PDBs: analyze phase + AutoUpgrade `deploy` |
@@ -24,6 +25,7 @@ See `doc/guides/autoupgrade_upgrade.adoc` for the upgrade of PDBs.
   - [autoupgrade_download_dir](#autoupgrade_download_dir)
   - [autoupgrade_download_filename_regex](#autoupgrade_download_filename_regex)
   - [autoupgrade_download_gold_image](#autoupgrade_download_gold_image)
+  - [autoupgrade_download_gold_image_info](#autoupgrade_download_gold_image_info)
   - [autoupgrade_download_gold_image_latest](#autoupgrade_download_gold_image_latest)
   - [autoupgrade_download_gold_image_prefix](#autoupgrade_download_gold_image_prefix)
   - [autoupgrade_download_gold_image_prefix_gi](#autoupgrade_download_gold_image_prefix_gi)
@@ -36,6 +38,7 @@ See `doc/guides/autoupgrade_upgrade.adoc` for the upgrade of PDBs.
   - [autoupgrade_download_supported_releases](#autoupgrade_download_supported_releases)
   - [autoupgrade_download_use_oracle_sw_patches](#autoupgrade_download_use_oracle_sw_patches)
   - [autoupgrade_force_update](#autoupgrade_force_update)
+  - [autoupgrade_gold_image_info_files](#autoupgrade_gold_image_info_files)
   - [autoupgrade_home](#autoupgrade_home)
   - [autoupgrade_jar](#autoupgrade_jar)
   - [autoupgrade_jar_filesource](#autoupgrade_jar_filesource)
@@ -133,6 +136,22 @@ autoupgrade_download_gold_image: ''
 
 ```YAML
 autoupgrade_download_gold_image: "NO"
+```
+
+### autoupgrade_download_gold_image_info
+
+List the patches contained in the Gold Images after the download
+(task file `gold_image_info.yml`).
+
+Only the Gold Images of this AutoUpgrade run are listed (downloaded or already located),
+not the Gold Images of earlier downloads in `autoupgrade_download_dir`.
+When AutoUpgrade is configured without Gold Images (`gold_image: NO`), no Gold Image is listed
+and the role shows a message. `autoupgrade_gold_image_info_files` is used instead, when set.
+
+#### Default value
+
+```YAML
+autoupgrade_download_gold_image_info: false
 ```
 
 ### autoupgrade_download_gold_image_latest
@@ -385,6 +404,35 @@ Update an existing `autoupgrade.jar` in the AutoUpgrade home.
 
 ```YAML
 autoupgrade_force_update: false
+```
+
+### autoupgrade_gold_image_info_files
+
+Gold Images for the task file `gold_image_info.yml` (full paths of the zip files).
+
+Empty: all Gold Images in `autoupgrade_download_dir`. The files created by AutoUpgrade
+(`db_goldimage_*.zip`, `gi_goldimage_*.zip`) and the renamed files
+(`autoupgrade_download_gold_image_prefix`, `autoupgrade_download_gold_image_prefix_gi`) are found.
+Symlinks are ignored.
+
+The patches (Release Update, OCW, OJVM, one-off patches, ...) are read from
+`inventory/ContentsXML/oui-patch.xml` in the zip file. The file is not extracted.
+The base release of the Gold Image is not listed.
+The task file requires `python3` on the host, where the tasks run
+(`autoupgrade_run_local`).
+
+#### Default value
+
+```YAML
+autoupgrade_gold_image_info_files: []
+```
+
+#### Example usage
+
+```YAML
+autoupgrade_gold_image_info_files:
+  - /srv/sw/db_home_19.33.zip
+  - /srv/sw/gi_goldimage_26_04.zip
 ```
 
 ### autoupgrade_home
