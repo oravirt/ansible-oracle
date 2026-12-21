@@ -104,8 +104,14 @@
       "enabled": false
     },
     {
-      "description": "ansible-doctor: same version in requirements and pre-commit (workflow uses requirements_doctor.txt)",
-      "matchPackageNames": ["ansible-doctor", "thegeeklab/ansible-doctor"],
+      "description": "ansible-doctor: PyPI is leading, the pre-commit hook is updated by the custom manager below (a GitHub tag can exist before the PyPI release)",
+      "matchManagers": ["pre-commit"],
+      "matchPackageNames": ["thegeeklab/ansible-doctor"],
+      "enabled": false
+    },
+    {
+      "description": "ansible-doctor: same version in requirements_doctor.txt and pre-commit (PyPI)",
+      "matchPackageNames": ["ansible-doctor"],
       "groupName": "ansible-doctor"
     },
     {
@@ -181,6 +187,16 @@
     }
   ],
   "customManagers": [
+    {
+      "description": "ansible-doctor hook in .pre-commit-config.yaml: version from PyPI, so it is always the same as in tools/dev/requirements_doctor.txt",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.pre-commit-config\\.yaml$/"],
+      "matchStrings": [
+        "repo:\\s*https://github\\.com/thegeeklab/ansible-doctor\\s*\\n\\s*rev:\\s*v(?<currentValue>[\\w.-]+)"
+      ],
+      "depNameTemplate": "ansible-doctor",
+      "datasourceTemplate": "pypi"
+    },
     {
       "description": "Dart Sass in docker/hugo/Dockerfile with a '# renovate: datasource=... depName=...' comment above ARG",
       "customType": "regex",
