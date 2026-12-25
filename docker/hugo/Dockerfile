@@ -1,4 +1,4 @@
-FROM docker.io/floryn90/hugo:0.172.4-ext-ubuntu
+FROM docker.io/floryn90/hugo:0.173.1-ext-ubuntu
 
 # Dart Sass 2.x removed @import and the global color functions (red(), ...),
 # which Docsy 0.15 and Bootstrap 5.3 still use => Dart Sass 1.x replaces the version of the base image.
